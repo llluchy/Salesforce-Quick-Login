@@ -89,35 +89,6 @@ export function useLogin() {
     return `${domain}/services/Soap/c/64.0/`
   }
 
-  /**
-   * 官方已有会话入口：浏览器里仍有该账号有效 sid 时，
-   * 用 frontdoor / singleaccess 直开，跳过账密与验证码。
-   */
-  const tryReuseExistingSession = async (env) => {
-    if (!isChromeExt) return null
-    const response = await sendMessage({
-      action: 'reuseSfSessionLogin',
-      env: {
-        id: env.id,
-        username: env.username,
-        type: env.type,
-        customUrl: env.customUrl,
-        lastSfHostname: env.lastSfHostname || '',
-        lastSfOrgId: env.lastSfOrgId || ''
-      }
-    })
-    if (response?.success && response?.reused) {
-      return {
-        success: true,
-        method: response.method || 'session',
-        reused: true,
-        hostname: response.hostname || '',
-        orgId: response.orgId || ''
-      }
-    }
-    return null
-  }
-
   const login = async (env) => {
     if (!env.username || !env.password) {
       throw new Error(t('login.missingInfo'))
@@ -131,11 +102,8 @@ export function useLogin() {
       })
     }
 
-    // 1) 已登录 Org：复用 Cookie 会话（官方 frontdoor）
-    const reused = await tryReuseExistingSession(env)
-    if (reused) return reused
-
-    // 2) SOAP login → frontdoor
+    // 始终走 SOAP / 表单登录。不复用浏览器里残留的 sid：
+    // 会话过期后 Cookie 仍可能在，alive 探测会误判，导致只开首页却停在登录页。
     const soapResponse = await sendMessage({
       action: 'soapLogin',
       type: env.type,
@@ -154,7 +122,6 @@ export function useLogin() {
           return {
             success: true,
             method: 'soap',
-            reused: false,
             hostname: hostnameFromServerUrl(result.serverUrl),
             orgId: orgIdFromSessionId(result.sessionId)
           }
@@ -164,7 +131,6 @@ export function useLogin() {
       }
     }
 
-    // 3) 表单回退（含 MFA 等）
     return new Promise((resolve, reject) => {
       fallbackToFormPost(env, resolve, reject)
     })
@@ -181,7 +147,7 @@ export function useLogin() {
       totpCode: env.totpCode || null
     }, (response) => {
       if (response && response.success) {
-        resolve({ success: true, method: 'formPost', reused: false })
+        resolve({ success: true, method: 'formPost' })
       } else {
         reject(response ? response.error : t('login.formLoginFailed'))
       }

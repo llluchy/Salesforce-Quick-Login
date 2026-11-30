@@ -858,7 +858,7 @@ const handleLogin = async (env) => {
 
     const result = await login(env)
 
-    // 记下 Org 主机与 Id，下次可优先走 frontdoor 复用会话
+    // 记下 Org 主机与 Id，供工具侧优先匹配同 Org 会话
     if (result?.hostname || result?.orgId) {
       const index = environments.value.findIndex((e) => e.id === env.id)
       if (index >= 0) {
@@ -876,13 +876,7 @@ const handleLogin = async (env) => {
       }
     }
 
-    if (result?.method === 'direct-home') {
-      showToast(t('toast.loginOpenedHome'))
-    } else if (result?.reused) {
-      showToast(t('toast.loginReusedSession'))
-    } else {
-      showToast(t('toast.loginSuccess'))
-    }
+    showToast(t('toast.loginSuccess'))
   } catch (error) {
     showToast(error.message || t('toast.loginFailed'), 'error')
   }
