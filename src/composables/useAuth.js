@@ -10,9 +10,19 @@
 
 import { ref, readonly } from 'vue'
 import { getSupabase } from './useSupabase'
-import { deriveKey, generateSalt, bytesToBase64, exportKeyToJwk, importKeyFromJwk, getDeviceCode } from '../utils/crypto'
+import { deriveKey, generateSalt, bytesToBase64, exportKeyToJwk, getDeviceCode } from '../utils/crypto'
 import { SESSION_KEY_LOGGED_IN, STORAGE_KEY_SESSION } from '../utils/constants'
-import { CRYPTO_KEY_STORAGE_KEY, SESSION_ACCOUNT_SECRET_KEYS, clearLocalAccountSecrets } from '../utils/localAccountSecrets.js'
+import {
+  CRYPTO_KEY_STORAGE_KEY,
+  SESSION_ACCOUNT_SECRET_KEYS,
+  clearLocalAccountSecrets,
+  scrubLocalBusinessAndMasterKey
+} from '../utils/localAccountSecrets.js'
+import {
+  canUnlockWithKey,
+  verifyCloudKey
+} from '../utils/cloudKeyGate.js'
+import { decryptFailedMessage } from '../utils/decryptToast.js'
 import { signOutToolFloat } from '../utils/toolFloatPref.js'
 import { refreshLocale, resetLocaleAfterLogout } from './useLocale.js'
 import { WELCOME_PAGE_URL, RECOVERY_PAGE_URL } from '../utils/supabaseConfig'
@@ -159,41 +169,8 @@ async function clearUnlockRecord() {
 }
 
 /**
- * 保存密钥到 chrome.storage.local（导出为 JWK 格式）
- */
-async function saveCryptoKey(key) {
-  try {
-    const jwk = await exportKeyToJwk(key)
-    const s = getStorage()
-    await s.set({ [CRYPTO_KEY_KEY]: jwk })
-    log('密钥已保存到 chrome.storage.local')
-  } catch (e) {
-    logError('保存密钥失败', e)
-  }
-}
-
-/**
- * 从 chrome.storage.local 加载密钥（导入为 CryptoKey）
- */
-async function loadCryptoKey() {
-  try {
-    const s = getStorage()
-    const r = await s.get([CRYPTO_KEY_KEY])
-    if (!r[CRYPTO_KEY_KEY]) {
-      log('未找到保存的密钥')
-      return null
-    }
-    const key = await importKeyFromJwk(r[CRYPTO_KEY_KEY])
-    log('密钥已从 chrome.storage.local 恢复')
-    return key
-  } catch (e) {
-    logError('加载密钥失败', e)
-    return null
-  }
-}
-
-/**
- * 清除保存的密钥
+ * 付费制：禁止把主密钥 JWK 落到 chrome.storage.local。
+ * 历史残留一律清掉，避免「本地错钥 → 写回云端」。
  */
 async function clearCryptoKey() {
   const s = getStorage()
@@ -656,7 +633,8 @@ async function signUp({ email, password, agreementAcceptedAt }) {
       isAuthed.value = true
       ensureListener()
       syncSessionToBg(data.session)
-      await saveCryptoKey(cryptoKey.value)
+      await scrubLocalBusinessAndMasterKey()
+      await clearCryptoKey()
       await recordLogin()
       await exportUserKeyToSession()
       // 更新设备码到数据库
@@ -757,19 +735,22 @@ async function signIn({ email, password }) {
     }
 
     _saltBytes = salt
-    cryptoKey.value = await deriveKey(password, salt, true)
+    const derivedKey = await deriveKey(password, salt, true)
     decryptDiag('signin_key_derived', {
       userIdSuffix: idSuffix(data.user.id),
       saltBytes: salt.length,
       saltCreated,
-      keyAlgo: cryptoKey.value?.algorithm?.name || null
+      keyAlgo: derivedKey?.algorithm?.name || null
     })
-    const decryptCheck = await verifyUnlockKey(cryptoKey.value)
+    const decryptCheck = await verifyUnlockKey(derivedKey)
+    throwIfCloudKeyNotUsable(decryptCheck)
+    cryptoKey.value = derivedKey
     currentUser.value = { id: data.user.id, email: data.user.email }
     isAuthed.value = true
     ensureListener()
     await syncSessionToBg(data.session)
-    await saveCryptoKey(cryptoKey.value)
+    await scrubLocalBusinessAndMasterKey()
+    await clearCryptoKey()
     await recordLogin()
     await exportUserKeyToSession()
 
@@ -857,11 +838,11 @@ async function signOut() {
 }
 
 /**
- * 启动时恢复 session 和密钥
- * 1. 从 Supabase SDK 持久化的 localStorage 中读取 session
- * 2. 检查安装实例 ID 是否匹配（单点登录：一账户一安装）
- * 3. 从 chrome.storage.local 加载保存的密钥（如有）
- * 4. 检查今日登录状态：若今日已登录过且密钥存在，直接进入主页
+ * 启动时恢复 Auth session；主密钥禁止从 local/session JWK 静默恢复。
+ * 1. 读 Supabase session
+ * 2. 检查安装实例 ID
+ * 3. 清掉 durable 本地业务镜像 / 主密钥 / 未解锁 session 残留
+ * 4. 仅当本页内存已有 cryptoKey 且能解云端时才免密进主页（同页未卸载）
  * @returns {Promise<{hasSession: boolean, hasKey: boolean, needPassword: boolean, deviceMismatch: boolean}>}
  */
 async function getSession() {
@@ -879,6 +860,7 @@ async function getSession() {
 
     if (!data?.session?.user) {
       log('无持久 session')
+      await scrubLocalBusinessAndMasterKey()
       return { hasSession: false, hasKey: false, needPassword: true, deviceMismatch: false }
     }
 
@@ -923,51 +905,29 @@ async function getSession() {
 
     try { await refreshLocale() } catch { /* 读不到账号语言时保持上次成功的界面语言 */ }
 
-    if (dailyStatus.needPassword) {
-      log('今日未登录过，需要输入密码')
-      return { hasSession: true, hasKey: false, needPassword: true, deviceMismatch: false }
-    }
-
-    const savedKey = await loadCryptoKey()
-    if (savedKey) {
-      decryptDiag('session_restore_key_present', {
-        userIdSuffix: idSuffix(data.session.user.id),
-        emailDomain: emailDomain(data.session.user.email)
-      })
-      const check = await verifyUnlockKey(savedKey)
-      if (check.ok) {
-        // 恢复 salt，供后续改密 / 重加密使用
-        try {
-          _saltBytes = await fetchUserSalt(data.session.user.id)
-        } catch (e) {
-          logError('恢复 salt 失败', e)
-        }
-        cryptoKey.value = savedKey
+    // 同页内存仍持有密钥：再抽检云端；否则一律要求密码派生（禁止 local/session JWK 兜底）
+    if (cryptoKey.value) {
+      const check = await verifyUnlockKey(cryptoKey.value)
+      if (canUnlockWithKey(check)) {
         isAuthed.value = true
-        // 与浮动栏判定对齐：恢复解锁态时写入 sf_isLoggedIn
+        await scrubLocalBusinessAndMasterKey({ includeSession: false })
         await exportUserKeyToSession()
-        decryptDiag('session_restore_ok', {
+        decryptDiag('session_memory_key_ok', {
           userIdSuffix: idSuffix(data.session.user.id),
           verifyReason: check.reason || null
         })
-        log('密钥已恢复且通过云端校验，直接进入主页')
         return { hasSession: true, hasKey: true, needPassword: false, deviceMismatch: false }
       }
-      // 本地残留错误密钥：清掉，强制重新输入密码
-      decryptDiag('session_restore_key_rejected', {
-        userIdSuffix: idSuffix(data.session.user.id),
-        verifyReason: check.reason || null
-      })
-      log('本地密钥无法解密云端数据，要求重新解锁', check)
-      await clearCryptoKey()
       cryptoKey.value = null
-      return { hasSession: true, hasKey: false, needPassword: true, deviceMismatch: false }
+      isAuthed.value = false
     }
 
-    decryptDiag('session_restore_no_saved_key', {
-      userIdSuffix: idSuffix(data.session.user.id)
+    await scrubLocalBusinessAndMasterKey({ includeSession: true })
+    decryptDiag('session_require_password', {
+      userIdSuffix: idSuffix(data.session.user.id),
+      dailyNeedPassword: !!dailyStatus.needPassword
     })
-    log('有 session 但无保存的密钥，需要输入密码')
+    log('有 Auth session，但主密钥须密码派生（无本地/session 兜底）')
     return { hasSession: true, hasKey: false, needPassword: true, deviceMismatch: false }
 
   } catch (e) {
@@ -983,62 +943,15 @@ async function getSession() {
  * - query_failed：网络/权限问题，不能当「通过」
  */
 async function verifyUnlockKey(key) {
-  const supabase = getSupabase()
-  if (!supabase || !key) {
-    decryptDiag('verify_key_skip', { reason: !supabase ? 'no_client' : 'no_key' })
-    return { ok: false, reason: 'no_client' }
-  }
-  const { data, error } = await supabase
-    .from('environments')
-    .select('id, username')
-    .eq('is_deleted', false)
-    .limit(8)
-  if (error) {
-    decryptDiag('verify_key_query_failed', { errMsg: error.message, errCode: error.code || null })
-    return { ok: false, reason: 'query_failed', error: error.message }
-  }
-  if (!data?.length) {
-    decryptDiag('verify_key_empty', { rowCount: 0 })
-    return { ok: true, reason: 'empty' }
-  }
+  return verifyCloudKey(getSupabase(), key)
+}
 
-  const { decryptField } = await import('../utils/crypto')
-  let tried = 0
-  const failSamples = []
-  for (const row of data) {
-    if (!row?.username) continue
-    tried += 1
-    try {
-      await decryptField(row.username, key, {
-        envId: row.id,
-        field: 'username',
-        quiet: true
-      })
-      decryptDiag('verify_key_matched', {
-        tried,
-        sampleIdSuffix: idSuffix(row.id),
-        rowCount: data.length
-      })
-      return { ok: true, reason: 'matched' }
-    } catch (e) {
-      if (failSamples.length < 3) {
-        failSamples.push({
-          envIdSuffix: idSuffix(row.id),
-          errMsg: errMsg(e)
-        })
-      }
-    }
+function throwIfCloudKeyNotUsable(check) {
+  if (canUnlockWithKey(check)) return
+  if (check?.reason === 'decrypt_failed') {
+    throw new Error(decryptFailedMessage(t))
   }
-  if (tried === 0) {
-    decryptDiag('verify_key_no_ciphertext', { rowCount: data.length })
-    return { ok: true, reason: 'no_ciphertext' }
-  }
-  decryptDiag('verify_key_decrypt_failed', {
-    tried,
-    rowCount: data.length,
-    failSamples
-  })
-  return { ok: false, reason: 'decrypt_failed' }
+  throw new Error(t('auth.unlockVerifyFailed'))
 }
 
 async function unlockWithPassword(password) {
@@ -1094,14 +1007,13 @@ async function unlockWithPassword(password) {
       saltBytes: salt.length,
       keyAlgo: key?.algorithm?.name || null
     })
-    // Auth 已验密通过：密文解不开 ≠ 密码错。仍放行进主页，由 loadEnvironments 给出可操作提示。
+    // Auth 已验密：仍必须能解云端（或空库），禁止错钥进主页后 saveEnvironments 盖写。
     const decryptCheck = await verifyUnlockKey(key)
-    if (!decryptCheck.ok && decryptCheck.reason === 'decrypt_failed') {
-      log('解锁密码正确但云端密文无法解密', decryptCheck)
-    }
+    throwIfCloudKeyNotUsable(decryptCheck)
     cryptoKey.value = key
     isAuthed.value = true
-    await saveCryptoKey(cryptoKey.value)
+    await scrubLocalBusinessAndMasterKey()
+    await clearCryptoKey()
     await recordLogin()
     await exportUserKeyToSession()
 
@@ -1266,7 +1178,8 @@ async function changePassword({ oldPassword, newPassword }) {
     }
 
     cryptoKey.value = newKey
-    await saveCryptoKey(newKey)
+    await clearCryptoKey()
+    await exportUserKeyToSession()
 
     try {
       const { data: secretRow } = await supabase
@@ -1376,7 +1289,8 @@ async function reencryptAll(password) {
     }
 
     cryptoKey.value = key
-    await saveCryptoKey(key)
+    await clearCryptoKey()
+    await exportUserKeyToSession()
     log('全量重加密完成')
     return { success: true }
   } catch (e) {

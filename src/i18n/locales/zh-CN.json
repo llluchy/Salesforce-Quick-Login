@@ -443,6 +443,8 @@
     "supabaseNotInit": "Supabase 未初始化",
     "keyNotDerived": "加密密钥未派生",
     "keyNotDerivedUnlock": "加密密钥未派生（未解锁）",
+    "cloudKeyMismatchWrite": "当前密钥无法解密云端数据，已中止写入，以免用错误密钥覆盖密文",
+    "cloudKeyVerifyFailedWrite": "无法校验云端数据，已中止写入：{msg}",
     "queryFailed": "Supabase 查询失败：{msg}",
     "writeFailed": "写入失败：{msg}",
     "missingEnvId": "缺少 envId",

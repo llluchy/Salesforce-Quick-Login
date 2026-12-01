@@ -1129,7 +1129,7 @@ const onAuthed = async () => {
   if (showPaymentRequired.value) {
     // 收费阶段不弹提醒窗；协议已在注册时完成
     resetPaymentReminder()
-    // 仅清 UI 列表；保留 chrome.storage.local 本机环境，待付费/开关 OFF 后再 migrate
+    // 仅清 UI 列表；付费制不以 local 为业务真相源（migrate 只读一次性遗留键）
     environments.value = []
     groups.value = []
     try {

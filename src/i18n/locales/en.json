@@ -443,6 +443,8 @@
     "supabaseNotInit": "Supabase is not initialized",
     "keyNotDerived": "Encryption key not derived",
     "keyNotDerivedUnlock": "Encryption key not derived (not unlocked)",
+    "cloudKeyMismatchWrite": "Current key cannot decrypt cloud data. Write aborted to avoid overwriting ciphertext with the wrong key",
+    "cloudKeyVerifyFailedWrite": "Could not verify cloud data; write aborted: {msg}",
     "queryFailed": "Supabase query failed: {msg}",
     "writeFailed": "Write failed: {msg}",
     "missingEnvId": "Missing envId",

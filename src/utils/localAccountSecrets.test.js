@@ -10,7 +10,10 @@ import {
   LOCAL_KEYS_KEPT_ON_LOGOUT,
   SESSION_ACCOUNT_SECRET_KEYS,
   SESSION_KEYS_KEPT_ON_LOGOUT,
-  clearLocalAccountSecrets
+  clearLocalAccountSecrets,
+  scrubLocalBusinessAndMasterKey,
+  DURABLE_BUSINESS_SECRET_KEYS,
+  SESSION_UNLOCK_SECRET_KEYS
 } from './localAccountSecrets.js'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -155,6 +158,24 @@ describe('clearLocalAccountSecrets', () => {
   })
 })
 
+describe('scrubLocalBusinessAndMasterKey', () => {
+  it('清掉 durable 业务镜像与主密钥，并可只 scrub local', async () => {
+    const local = createMemoryArea(sampleLocal())
+    const session = createMemoryArea(sampleSession())
+    await scrubLocalBusinessAndMasterKey({ local, session, includeSession: false })
+    for (const key of DURABLE_BUSINESS_SECRET_KEYS) {
+      assert.equal(Object.hasOwn(local.data, key), false, key)
+    }
+    assert.equal(Object.hasOwn(session.data, 'sf_userKeyJwk'), true)
+    assert.equal(Object.hasOwn(session.data, 'sf_environments'), true)
+
+    await scrubLocalBusinessAndMasterKey({ local, session, includeSession: true })
+    for (const key of SESSION_UNLOCK_SECRET_KEYS) {
+      assert.equal(Object.hasOwn(session.data, key), false, key)
+    }
+  })
+})
+
 describe('退出路径会清本机机密，且不登出已打开的网站', () => {
   it('signOut、设备不匹配和会话结束都会调用清理', () => {
     const authSrc = readFileSync(resolve(root, 'src/composables/useAuth.js'), 'utf8')
@@ -162,11 +183,21 @@ describe('退出路径会清本机机密，且不登出已打开的网站', () =
     assert.ok(calls.length >= 3, 'signOut、设备码不匹配、SIGNED_OUT 都要清')
     assert.equal(authSrc.includes('chrome.cookies'), false)
     assert.equal(authSrc.includes('cookies.remove'), false)
+    assert.equal(authSrc.includes('loadCryptoKey'), false, '禁止从 local 恢复主密钥')
+    assert.match(authSrc, /scrubLocalBusinessAndMasterKey/)
+    assert.match(authSrc, /throwIfCloudKeyNotUsable|canUnlockWithKey/)
 
     const clearer = readFileSync(resolve(root, 'src/utils/localAccountSecrets.js'), 'utf8')
     assert.equal(clearer.includes('chrome.cookies'), false)
     assert.equal(clearer.includes('.from('), false)
     assert.equal(clearer.includes('lastSfHostname'), false)
+  })
+
+  it('saveEnvironments 写回前必须校验能解云端', () => {
+    const storageSrc = readFileSync(resolve(root, 'src/composables/useStorage.js'), 'utf8')
+    assert.match(storageSrc, /verifyCloudKey/)
+    assert.match(storageSrc, /canWriteWithKey/)
+    assert.match(storageSrc, /cloudKeyMismatchWrite/)
   })
 
   it('退出说明覆盖简体中文、英文、日文', () => {

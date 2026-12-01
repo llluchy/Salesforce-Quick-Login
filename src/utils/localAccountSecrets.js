@@ -103,3 +103,45 @@ export async function clearLocalAccountSecrets({ local, session } = {}) {
     await defaultSessionRemove(SESSION_ACCOUNT_SECRET_KEYS)
   }
 }
+
+/**
+ * 付费制：清掉 durable 本地业务镜像与主密钥 JWK，以及未解锁时的 session 明文/主密钥残留。
+ * 不删 Auth session（background 仍需）、不删安装 ID / 语言等非机密偏好。
+ */
+export const DURABLE_BUSINESS_SECRET_KEYS = [
+  STORAGE_KEY,
+  STORAGE_KEY_GROUPS,
+  LEGACY_PASSKEY_STORAGE_KEY,
+  CRYPTO_KEY_STORAGE_KEY
+]
+
+export const SESSION_UNLOCK_SECRET_KEYS = [
+  'sf_userKeyJwk',
+  SESSION_KEY_LOGGED_IN,
+  'sf_environments',
+  'pendingLoginEnv'
+]
+
+/**
+ * @param {{ local?: { remove: Function }, session?: { remove: Function }, includeSession?: boolean }} [opts]
+ * includeSession 默认 true：未解锁时清掉 session 明文/JWK；内存已持钥时可只 scrub durable。
+ */
+export async function scrubLocalBusinessAndMasterKey({
+  local,
+  session,
+  includeSession = true
+} = {}) {
+  if (local) {
+    if (typeof local.remove === 'function') await local.remove(DURABLE_BUSINESS_SECRET_KEYS)
+  } else {
+    await defaultLocalRemove(DURABLE_BUSINESS_SECRET_KEYS)
+  }
+
+  if (!includeSession) return
+
+  if (session) {
+    if (typeof session.remove === 'function') await session.remove(SESSION_UNLOCK_SECRET_KEYS)
+  } else {
+    await defaultSessionRemove(SESSION_UNLOCK_SECRET_KEYS)
+  }
+}

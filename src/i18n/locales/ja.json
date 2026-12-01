@@ -443,6 +443,8 @@
     "supabaseNotInit": "Supabase が初期化されていません",
     "keyNotDerived": "暗号鍵が派生していません",
     "keyNotDerivedUnlock": "暗号鍵が派生していません（ロック解除されていません）",
+    "cloudKeyMismatchWrite": "現在の鍵ではクラウドデータを復号できないため、誤った鍵で暗号文を上書きしないよう書き込みを中止しました",
+    "cloudKeyVerifyFailedWrite": "クラウドデータを確認できないため書き込みを中止しました: {msg}",
     "queryFailed": "Supabase 照会に失敗しました: {msg}",
     "writeFailed": "書き込みに失敗しました: {msg}",
     "missingEnvId": "envId がありません",

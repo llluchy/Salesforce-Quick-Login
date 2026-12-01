@@ -34,6 +34,7 @@ import {
   idSuffix
 } from '../utils/decryptDiag.js'
 import { decryptFailedMessage } from '../utils/decryptToast.js'
+import { canWriteWithKey, verifyCloudKey } from '../utils/cloudKeyGate.js'
 
 async function assertStoragePaymentAllowed({ forWrite = false } = {}) {
   try {
@@ -278,8 +279,9 @@ export function useStorage() {
   /**
    * 保存环境列表（upsert 增量更新）
    * 流程：
-   * 1. 对传入的 envs 数组逐个加密并 upsert
-   * 2. 更新本地缓存
+   * 1. 用当前密钥抽检云端密文（空库放行）；解不开则中止，禁止错钥盖写
+   * 2. 对传入的 envs 数组逐个加密并 upsert
+   * 3. 只更新本会话 session 镜像（不写 chrome.storage.local）
    * 删除操作通过 deleteEnvironment() 单独触发，避免本地数据不同步时误删
    */
   const saveEnvironments = async (envs) => {
@@ -291,6 +293,23 @@ export function useStorage() {
 
     if (!supabase) return { success: false, error: t('storage.supabaseNotInit') }
     if (!userKey) return { success: false, error: t('storage.keyNotDerivedUnlock') }
+
+    const cloudCheck = await verifyCloudKey(supabase, userKey)
+    if (!canWriteWithKey(cloudCheck)) {
+      decryptDiag('save_envs_cloud_key_blocked', {
+        userIdSuffix: idSuffix(getUserId()),
+        reason: cloudCheck?.reason || null
+      })
+      if (cloudCheck?.reason === 'decrypt_failed') {
+        return { success: false, error: t('storage.cloudKeyMismatchWrite') }
+      }
+      return {
+        success: false,
+        error: t('storage.cloudKeyVerifyFailedWrite', {
+          msg: cloudCheck?.error || cloudCheck?.reason || ''
+        })
+      }
+    }
 
     const envList = Array.isArray(envs) ? envs : []
 
