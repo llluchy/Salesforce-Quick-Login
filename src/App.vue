@@ -241,6 +241,7 @@ import { initPasskeyBridge, destroyPasskeyBridge, passkeyRequest, passkeyError, 
 import { useTotp } from './composables/useTotp'
 import { t as tt } from './i18n'
 import { buildEnvListView, normalizeEnvSearchQuery } from './utils/envListSearch.js'
+import { decryptFailedMessage } from './utils/decryptToast.js'
 import syncLog from './utils/syncLogger'
 import Toolbar from './components/Toolbar.vue'
 import GroupSection from './components/GroupSection.vue'
@@ -1075,8 +1076,13 @@ const loadData = async () => {
       const err = envResult.error
       if (err === t('toolsHub.needPayment')) {
         // 付费墙已有独立界面
-      } else if (err === t('toast.decryptFailed') || String(err).includes('decrypt')) {
-        showToast(t('toast.decryptFailed'), 'error')
+      } else if (
+        err === decryptFailedMessage(t) ||
+        String(err).includes('decrypt') ||
+        String(err).includes('解密') ||
+        String(err).includes('復号')
+      ) {
+        showToast(decryptFailedMessage(t), 'error')
       } else {
         showToast(t('toast.syncFailed', { msg: err }), 'error')
       }

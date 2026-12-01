@@ -33,6 +33,7 @@ import {
   errType,
   idSuffix
 } from '../utils/decryptDiag.js'
+import { decryptFailedMessage } from '../utils/decryptToast.js'
 
 async function assertStoragePaymentAllowed({ forWrite = false } = {}) {
   try {
@@ -255,7 +256,7 @@ export function useStorage() {
           total: rawRows.length
         })
         await syncEnvsToSession([])
-        return wrap([], 'empty', t('toast.decryptFailed'))
+        return wrap([], 'empty', decryptFailedMessage(t))
       }
 
       await clearLocalBusinessMirror()
