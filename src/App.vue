@@ -231,11 +231,11 @@
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Sortable from 'sortablejs'
-import { MAX_ENVIRONMENTS, STORAGE_KEY, STORAGE_KEY_GROUPS } from './utils/constants'
+import { MAX_ENVIRONMENTS } from './utils/constants'
 import { generateUuid } from './utils/crypto'
 import { useStorage } from './composables/useStorage'
 import { useAuth } from './composables/useAuth'
-import { migrateAllowsRemoteLoad, migrateLocalToSupabase } from './utils/migration'
+import { migrateLocalToSupabase } from './utils/migration'
 import { useLogin } from './composables/useLogin'
 import { initPasskeyBridge, destroyPasskeyBridge, passkeyRequest, passkeyError, passkeySaving, passkeySavingStage } from './composables/usePasskeyBridge'
 import { useTotp } from './composables/useTotp'
@@ -352,32 +352,6 @@ const onVisibilityRefreshGates = () => {
   })()
 }
 
-/** 本机业务缓存条数（envs + groups）；任一侧非空都需保护，勿被空云端盖掉 */
-async function readLocalBusinessCacheCount() {
-  try {
-    if (typeof chrome === 'undefined' || !chrome.storage?.local?.get) return 0
-    const data = await chrome.storage.local.get([STORAGE_KEY, STORAGE_KEY_GROUPS])
-    const envs = Array.isArray(data[STORAGE_KEY]) ? data[STORAGE_KEY].length : 0
-    const groupsCount = Array.isArray(data[STORAGE_KEY_GROUPS]) ? data[STORAGE_KEY_GROUPS].length : 0
-    return envs + groupsCount
-  } catch {
-    return 0
-  }
-}
-
-async function hydrateUiFromLocalCache() {
-  try {
-    if (typeof chrome === 'undefined' || !chrome.storage?.local?.get) return
-    const data = await chrome.storage.local.get([STORAGE_KEY, STORAGE_KEY_GROUPS])
-    environments.value = Array.isArray(data[STORAGE_KEY]) ? data[STORAGE_KEY] : []
-    groups.value = Array.isArray(data[STORAGE_KEY_GROUPS]) ? data[STORAGE_KEY_GROUPS] : []
-    await nextTick()
-    initGroupSortable()
-  } catch (e) {
-    console.error('[App] hydrateUiFromLocalCache 失败', e)
-  }
-}
-
 async function migrateThenLoad() {
   let migrateResult = null
   try {
@@ -401,13 +375,8 @@ async function migrateThenLoad() {
   } catch (e) {
     syncLog.error('初始化 Passkey Bridge 失败', e)
   }
-  // deferred/失败：本机有 envs 或 groups 则 hydrate；全空才 loadData
-  const localCacheCount = await readLocalBusinessCacheCount()
-  if (migrateAllowsRemoteLoad(migrateResult, { localCacheCount })) {
-    await loadData()
-  } else {
-    await hydrateUiFromLocalCache()
-  }
+  // 付费制：始终从云端拉数，不再用本机环境缓存 hydrate
+  await loadData()
 }
 
 // 开关拨 ON → 清内存中的环境列表；付费解锁 → 再迁移
@@ -1101,21 +1070,21 @@ const loadData = async () => {
       groupError: groupResult.error
     })
 
-    // 缓存回退：区分付费门 / 解密 / 真·同步失败，避免每日解锁误报「云同步失败」
-    if (envResult.source === 'cache' || groupResult.source === 'cache') {
-      const reason = envResult.error || groupResult.error || t('toast.unknownReason')
-      if (reason === t('toolsHub.needPayment')) {
-        // 付费墙已有独立界面，不再叠一条同步失败 Toast
-      } else if (
-        reason === t('toast.decryptCacheFallback') ||
-        String(reason).includes('decrypt')
-      ) {
-        showToast(t('toast.decryptCacheFallback'), 'error')
+    // 云端拉取失败：付费墙不叠 Toast；解密失败单独提示并要求重新解锁
+    if (envResult.source === 'empty' && envResult.error) {
+      const err = envResult.error
+      if (err === t('toolsHub.needPayment')) {
+        // 付费墙已有独立界面
+      } else if (err === t('toast.decryptFailed') || String(err).includes('decrypt')) {
+        showToast(t('toast.decryptFailed'), 'error')
       } else {
-        showToast(t('toast.syncCacheFallback', { reason }), 'error')
+        showToast(t('toast.syncFailed', { msg: err }), 'error')
       }
-    } else if (envResult.source === 'empty' && envResult.error) {
-      showToast(t('toast.syncFailed', { msg: envResult.error }), 'error')
+    } else if (groupResult.source === 'empty' && groupResult.error) {
+      const err = groupResult.error
+      if (err !== t('toolsHub.needPayment')) {
+        showToast(t('toast.syncFailed', { msg: err }), 'error')
+      }
     }
 
     nextTick(() => {

@@ -84,6 +84,7 @@
     "changeAuthPasswordFailed": "Failed to change auth password: {msg}",
     "saltMissingReencrypt": "Salt is missing; cannot re-encrypt",
     "passwordWrong": "Incorrect password",
+    "unlockVerifyFailed": "Could not verify cloud data. Check your connection and try again",
     "readSaltFailed": "Failed to read salt: {msg}",
     "saveSaltFailed": "Failed to save salt: {msg}"
   },
@@ -392,7 +393,8 @@
     "scanSuccess": "Recognized successfully",
     "scanCancelled": "Screenshot scan cancelled",
     "syncCacheFallback": "Cloud sync failed; using local cache: {reason}",
-    "decryptCacheFallback": "Could not decrypt cloud environments; using local cache. If you recently changed your password, re-encrypt or re-save the affected environments",
+    "decryptCacheFallback": "Could not decrypt cloud environments. Enter your password to unlock again",
+    "decryptFailed": "Could not decrypt cloud environments. Enter your password to unlock again",
     "syncFailed": "Could not load data from cloud: {msg}",
     "unknownReason": "Unknown reason",
     "loadFailed": "Failed to load data: {msg}",

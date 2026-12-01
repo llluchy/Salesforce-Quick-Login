@@ -84,6 +84,7 @@
     "changeAuthPasswordFailed": "認証パスワードの変更に失敗しました: {msg}",
     "saltMissingReencrypt": "ソルトがないため再暗号化できません",
     "passwordWrong": "パスワードが正しくありません",
+    "unlockVerifyFailed": "クラウドデータの確認に失敗しました。通信状況を確認して再試行してください",
     "readSaltFailed": "ソルトの読み取りに失敗しました: {msg}",
     "saveSaltFailed": "ソルトの保存に失敗しました: {msg}"
   },
@@ -392,7 +393,8 @@
     "scanSuccess": "認識に成功しました",
     "scanCancelled": "画面キャプチャ読取をキャンセルしました",
     "syncCacheFallback": "クラウド同期に失敗したためローカルキャッシュを使用します: {reason}",
-    "decryptCacheFallback": "クラウド上の環境を復号できないためローカルキャッシュを使用します。パスワード変更直後の場合は再暗号化するか、該当環境を保存し直してください",
+    "decryptCacheFallback": "クラウド上の環境を復号できません。パスワードを再入力してロックを解除してください",
+    "decryptFailed": "クラウド上の環境を復号できません。パスワードを再入力してロックを解除してください",
     "syncFailed": "クラウドからデータを読み込めませんでした: {msg}",
     "unknownReason": "不明な理由",
     "loadFailed": "データの読み込みに失敗しました: {msg}",

@@ -84,6 +84,7 @@
     "changeAuthPasswordFailed": "修改 auth 密码失败：{msg}",
     "saltMissingReencrypt": "salt 不存在，无法重加密",
     "passwordWrong": "密码不正确",
+    "unlockVerifyFailed": "无法校验云端数据，请检查网络后重试",
     "readSaltFailed": "读取 salt 失败：{msg}",
     "saveSaltFailed": "保存 salt 失败：{msg}"
   },
@@ -392,7 +393,8 @@
     "scanSuccess": "识别成功",
     "scanCancelled": "已取消截图扫码",
     "syncCacheFallback": "云端同步失败，已使用本地缓存：{reason}",
-    "decryptCacheFallback": "无法解密云端环境数据，已使用本地缓存。若密码刚改过，请用重加密或重新保存相关环境",
+    "decryptCacheFallback": "无法解密云端环境数据，请重新输入密码解锁",
+    "decryptFailed": "无法解密云端环境数据，请重新输入密码解锁",
     "syncFailed": "未能从云端获取数据：{msg}",
     "unknownReason": "未知原因",
     "loadFailed": "加载数据失败：{msg}",

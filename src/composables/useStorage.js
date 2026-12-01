@@ -1,12 +1,11 @@
 // ============================================
-// 数据存储层（Supabase + 本地缓存）
+// 数据存储层（Supabase 为唯一真相源）
 // ============================================
 // 设计要点：
-// 1. Supabase 是唯一真相源（single source of truth）
-// 2. chrome.storage.local 仅作离线只读缓存（断网时仍可显示）
-// 3. 敏感字段在客户端加密后写入 Supabase（密钥来自 useAuth.cryptoKey）
-// 4. EditModal / EnvCard 不感知加密，加解密在 saveEnvironments/loadEnvironments 内部完成
-// 5. saveEnvironments(envs) 保留数组接口，内部做 diff：upsert 新增/修改 + delete 删除
+// 1. 付费制下每次从云端拉取；不回落 chrome.storage.local
+// 2. 敏感字段客户端加密后写入 Supabase（密钥来自 useAuth.cryptoKey）
+// 3. 本会话明文仅写入 chrome.storage.session，供工具页使用
+// 4. EditModal / EnvCard 不感知加密，加解密在 save/load 内部完成
 // ============================================
 
 import { STORAGE_KEY, STORAGE_KEY_GROUPS } from '../utils/constants'
@@ -47,31 +46,6 @@ async function assertStoragePaymentAllowed({ forWrite = false } = {}) {
   return { ok: true, snapshot: null }
 }
 
-/**
- * 空远端写回本机前的二次闸：非空本地缓存不可被「可能被 RLS 藏住」的空结果盖掉。
- * 仅在开关 OFF，或开关 ON 且已付费（真·空账户 / purge 后）时允许 cacheSet([])。
- */
-async function cacheReplaceIfSafe(key, remoteList, gateSnapshot) {
-  const remote = Array.isArray(remoteList) ? remoteList : []
-  if (remote.length === 0) {
-    const cached = await cacheGet(key)
-    if (Array.isArray(cached) && cached.length > 0) {
-      let snap = gateSnapshot
-      if (!snap || snap.fromCache === true) {
-        snap = await loadPaymentGateSnapshot({ force: true, skipSideEffects: true })
-      }
-      const switchOn = snap?.switchEnabled === true
-      const paid = snap?.isPaid === true
-      const blocked = snap?.access?.allow === false
-      if (blocked || (switchOn && !paid)) {
-        return { wrote: false, kept: cached }
-      }
-    }
-  }
-  await cacheSet(key, remote)
-  return { wrote: true, kept: remote }
-}
-
 const isChromeExt = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local
 const isChromeSession = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session
 
@@ -81,37 +55,7 @@ const log = (action, detail) => {
 const logError = (action, err) => console.error(`${TAG} ✗ ${action}`, err)
 const logWarn = (action, detail) => console.warn(`${TAG} ⚠ ${action}`, detail)
 
-// ============================================
-// 本地缓存辅助（chrome.storage.local）
-// ============================================
-async function cacheSet(key, value) {
-  if (!isChromeExt) {
-    try { localStorage.setItem(key, JSON.stringify(value)) } catch (e) {}
-    return
-  }
-  try {
-    await chrome.storage.local.set({ [key]: value })
-  } catch (e) {
-    logWarn('cacheSet 失败', { key, error: e.message })
-  }
-}
-
-async function cacheGet(key) {
-  if (!isChromeExt) {
-    try {
-      const v = localStorage.getItem(key)
-      return v ? JSON.parse(v) : null
-    } catch (e) { return null }
-  }
-  try {
-    const result = await chrome.storage.local.get(key)
-    return result[key]
-  } catch (e) {
-    logWarn('cacheGet 失败', { key, error: e.message })
-    return null
-  }
-}
-
+// 仅用于清掉旧版本地业务镜像
 async function cacheRemove(key) {
   if (!isChromeExt) {
     try { localStorage.removeItem(key) } catch (e) {}
@@ -132,6 +76,22 @@ async function syncEnvsToSession(envs) {
   } catch (e) {
     logWarn('同步 environments 到 session 失败', e.message)
   }
+}
+
+async function readSessionEnvs() {
+  if (!isChromeSession) return []
+  try {
+    const r = await chrome.storage.session.get('sf_environments')
+    return Array.isArray(r.sf_environments) ? r.sf_environments : []
+  } catch {
+    return []
+  }
+}
+
+/** 付费制：业务数据不以 chrome.storage.local 为真相源，成功拉云后清掉旧本地密文镜像。 */
+async function clearLocalBusinessMirror() {
+  await cacheRemove(STORAGE_KEY)
+  await cacheRemove(STORAGE_KEY_GROUPS)
 }
 
 // ============================================
@@ -162,14 +122,10 @@ export function useStorage() {
 
   /**
    * 加载所有环境（解密后）
-   * 流程：
-   * 1. 从 Supabase 拉取
-   * 2. 用 cryptoKey 解密
-   * 3. 写入 chrome.storage.local 缓存
-   * 4. 返回明文 env 数组
-   * 失败时 fallback 到 local 缓存（离线场景）
+   * 付费制：只信云端。不回落 chrome.storage.local。
+   * 仅把解密结果写入 session，供本机打开的工具页使用。
    * @param {{ detailed?: boolean }} [opts] detailed=true 时返回 { data, source, error }
-   *   source: 'remote' | 'cache' | 'empty'
+   *   source: 'remote' | 'empty'
    */
   const loadEnvironments = async (opts = {}) => {
     log('loadEnvironments')
@@ -179,29 +135,20 @@ export function useStorage() {
 
     const pay = await assertStoragePaymentAllowed()
     if (!pay.ok) {
-      // 付费门挡读写时保留本机缓存，切勿当成空云端写回
-      const cached = await cacheGet(STORAGE_KEY)
-      const result = Array.isArray(cached) ? cached : []
-      await syncEnvsToSession(result)
-      return wrap(result, result.length ? 'cache' : 'empty', pay.error)
+      await syncEnvsToSession([])
+      return wrap([], 'empty', pay.error)
     }
 
     const supabase = getSupabase()
     const key = getCryptoKey()
 
     if (!supabase) {
-      logWarn('Supabase 未初始化，使用本地缓存')
-      const cached = await cacheGet(STORAGE_KEY)
-      const result = Array.isArray(cached) ? cached : []
-      await syncEnvsToSession(result)
-      return wrap(result, result.length ? 'cache' : 'empty', t('storage.supabaseNotInit'))
+      await syncEnvsToSession([])
+      return wrap([], 'empty', t('storage.supabaseNotInit'))
     }
     if (!key) {
-      logWarn('cryptoKey 未派生（未解锁），使用本地缓存')
-      const cached = await cacheGet(STORAGE_KEY)
-      const result = Array.isArray(cached) ? cached : []
-      await syncEnvsToSession(result)
-      return wrap(result, result.length ? 'cache' : 'empty', t('storage.keyNotDerived'))
+      await syncEnvsToSession([])
+      return wrap([], 'empty', t('storage.keyNotDerived'))
     }
 
     try {
@@ -234,51 +181,30 @@ export function useStorage() {
         }
       }
 
-      // 单条云端密文损坏时，尽量用本机明文副本补回，避免「解不开就从列表消失」
       if (failedIds.length > 0) {
-        const cached = await cacheGet(STORAGE_KEY)
-        if (Array.isArray(cached) && cached.length > 0) {
-          const have = new Set(envs.map((e) => e.id))
-          const failed = new Set(failedIds)
-          for (const item of cached) {
-            if (item?.id && failed.has(item.id) && !have.has(item.id)) {
-              envs.push(item)
-              have.add(item.id)
-            }
-          }
-        }
         console.warn('[Storage] 部分环境解密失败', {
           failed: failedIds.length,
-          recovered: envs.length,
+          ok: envs.length,
           total: rawRows.length
         })
       }
 
       log('读取成功', { count: envs.length, total: rawRows.length, ids: envs.map(e => e.id) })
 
-      // 有远端行但全部解密失败 ≠ 空云端：保留本机，勿 cacheSet []
-      if (envs.length === 0 && rawRows.length > 0 && failedIds.length === rawRows.length) {
-        const cached = await cacheGet(STORAGE_KEY)
-        const result = Array.isArray(cached) ? cached : []
-        await syncEnvsToSession(result)
-        return wrap(result, result.length ? 'cache' : 'empty', t('toast.decryptCacheFallback'))
+      // 有远端行但全部解不开：密钥错误或数据损坏，不回落本地
+      if (rawRows.length > 0 && envs.length === 0 && failedIds.length === rawRows.length) {
+        await syncEnvsToSession([])
+        return wrap([], 'empty', t('toast.decryptFailed'))
       }
 
-      // 真·空云端才写 []；收费 ON 未付费时的 RLS 空结果不得清本机密钥
-      const replaced = await cacheReplaceIfSafe(STORAGE_KEY, envs, pay.snapshot)
-      if (!replaced.wrote) {
-        await syncEnvsToSession(replaced.kept)
-        return wrap(replaced.kept, 'cache', t('toolsHub.needPayment'))
-      }
+      await clearLocalBusinessMirror()
       await syncEnvsToSession(envs)
       return wrap(envs, 'remote')
     } catch (e) {
-      logError('从 Supabase 读取失败，fallback 到本地缓存', e)
+      logError('从 Supabase 读取失败', e)
       console.error('[Storage] loadEnvironments 异常', e)
-      const cached = await cacheGet(STORAGE_KEY)
-      const result = Array.isArray(cached) ? cached : []
-      await syncEnvsToSession(result)
-      return wrap(result, result.length ? 'cache' : 'empty', e.message || String(e))
+      await syncEnvsToSession([])
+      return wrap([], 'empty', e.message || String(e))
     }
   }
 
@@ -334,9 +260,9 @@ export function useStorage() {
       }
     }
 
-    // 3. 更新本地缓存（合并到现有缓存，避免单条保存时覆盖其他环境）
-    const cached = await cacheGet(STORAGE_KEY)
-    const merged = Array.isArray(cached) ? [...cached] : []
+    // 3. 只更新本会话镜像（不写 chrome.storage.local）
+    const existing = await readSessionEnvs()
+    const merged = Array.isArray(existing) ? [...existing] : []
     for (const env of envList) {
       const idx = merged.findIndex(e => e.id === env.id)
       if (idx !== -1) {
@@ -345,7 +271,6 @@ export function useStorage() {
         merged.push(env)
       }
     }
-    await cacheSet(STORAGE_KEY, merged)
     await syncEnvsToSession(merged)
     log('保存成功', { count: envList.length })
     return { success: true }
@@ -367,11 +292,8 @@ export function useStorage() {
       logError('伪删除失败', error)
       return { success: false, error: error.message }
     }
-    // 更新本地缓存
-    const cached = await cacheGet(STORAGE_KEY)
-    if (Array.isArray(cached)) {
-      await cacheSet(STORAGE_KEY, cached.filter(e => e.id !== id))
-    }
+    const existing = await readSessionEnvs()
+    await syncEnvsToSession(existing.filter((e) => e.id !== id))
     return { success: true }
   }
 
@@ -448,28 +370,19 @@ export function useStorage() {
     const wrap = (data, source, error = null) =>
       detailed ? { data, source, error, count: data.length } : data
 
-    // 与 environments 一致：未付费 RLS 常返回 200 []，不可当空云端盖本机
     const pay = await assertStoragePaymentAllowed()
     if (!pay.ok) {
-      const cached = await cacheGet(STORAGE_KEY_GROUPS)
-      const result = Array.isArray(cached) ? cached : []
-      return wrap(result, result.length ? 'cache' : 'empty', pay.error)
+      return wrap([], 'empty', pay.error)
     }
 
     const supabase = getSupabase()
     const key = getCryptoKey()
 
     if (!supabase) {
-      logWarn('Supabase 未初始化，使用本地缓存')
-      const cached = await cacheGet(STORAGE_KEY_GROUPS)
-      const result = Array.isArray(cached) ? cached : []
-      return wrap(result, result.length ? 'cache' : 'empty', t('storage.supabaseNotInit'))
+      return wrap([], 'empty', t('storage.supabaseNotInit'))
     }
     if (!key) {
-      logWarn('cryptoKey 未派生（未解锁），使用本地缓存')
-      const cached = await cacheGet(STORAGE_KEY_GROUPS)
-      const result = Array.isArray(cached) ? cached : []
-      return wrap(result, result.length ? 'cache' : 'empty', t('storage.keyNotDerived'))
+      return wrap([], 'empty', t('storage.keyNotDerived'))
     }
 
     try {
@@ -481,35 +394,20 @@ export function useStorage() {
 
       const rawRows = data || []
       const groups = []
-      let decryptFailures = 0
       for (const row of rawRows) {
         try {
           groups.push(decryptGroup(row))
         } catch (decryptErr) {
-          decryptFailures++
           logError(`分组解密失败，跳过: ${row?.id}`, decryptErr.message || decryptErr)
         }
       }
       log('读取成功', { count: groups.length, ids: groups.map(g => g.id) })
-
-      if (groups.length === 0 && rawRows.length > 0 && decryptFailures === rawRows.length) {
-        const cached = await cacheGet(STORAGE_KEY_GROUPS)
-        const result = Array.isArray(cached) ? cached : []
-        return wrap(result, result.length ? 'cache' : 'empty', 'decrypt failed')
-      }
-
-      const replaced = await cacheReplaceIfSafe(STORAGE_KEY_GROUPS, groups, pay.snapshot)
-      if (!replaced.wrote) {
-        return wrap(replaced.kept, 'cache', t('toolsHub.needPayment'))
-      }
+      await clearLocalBusinessMirror()
       return wrap(groups, 'remote')
     } catch (e) {
-      logError('从 Supabase 读取分组失败，fallback 到本地缓存', e)
+      logError('从 Supabase 读取分组失败', e)
       console.error('[Storage] loadGroups 失败详情:', e)
-      const cached = await cacheGet(STORAGE_KEY_GROUPS)
-      console.log('[Storage] loadGroups fallback 到缓存，缓存数据:', cached ? cached.length : 0, '条')
-      const result = Array.isArray(cached) ? cached : []
-      return wrap(result, result.length ? 'cache' : 'empty', e.message || String(e))
+      return wrap([], 'empty', e.message || String(e))
     }
   }
 
@@ -550,8 +448,6 @@ export function useStorage() {
       }
     }
 
-    // 2. 更新本地缓存
-    await cacheSet(STORAGE_KEY_GROUPS, groupList)
     log('保存分组成功', { count: groupList.length })
     return { success: true }
   }
@@ -566,10 +462,6 @@ export function useStorage() {
       .delete()
       .eq('id', id)
     if (error) return { success: false, error: error.message }
-    const cached = await cacheGet(STORAGE_KEY_GROUPS)
-    if (Array.isArray(cached)) {
-      await cacheSet(STORAGE_KEY_GROUPS, cached.filter(g => g.id !== id))
-    }
     return { success: true }
   }
 

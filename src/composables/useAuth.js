@@ -849,12 +849,26 @@ async function getSession() {
 
     const savedKey = await loadCryptoKey()
     if (savedKey) {
-      cryptoKey.value = savedKey
-      isAuthed.value = true
-      // 与浮动栏判定对齐：恢复解锁态时写入 sf_isLoggedIn
-      await exportUserKeyToSession()
-      log('密钥已恢复，直接进入主页')
-      return { hasSession: true, hasKey: true, needPassword: false, deviceMismatch: false }
+      const check = await verifyUnlockKey(savedKey)
+      if (check.ok) {
+        // 恢复 salt，供后续改密 / 重加密使用
+        try {
+          _saltBytes = await fetchUserSalt(data.session.user.id)
+        } catch (e) {
+          logError('恢复 salt 失败', e)
+        }
+        cryptoKey.value = savedKey
+        isAuthed.value = true
+        // 与浮动栏判定对齐：恢复解锁态时写入 sf_isLoggedIn
+        await exportUserKeyToSession()
+        log('密钥已恢复且通过云端校验，直接进入主页')
+        return { hasSession: true, hasKey: true, needPassword: false, deviceMismatch: false }
+      }
+      // 本地残留错误密钥：清掉，强制重新输入密码
+      log('本地密钥无法解密云端数据，要求重新解锁', check)
+      await clearCryptoKey()
+      cryptoKey.value = null
+      return { hasSession: true, hasKey: false, needPassword: true, deviceMismatch: false }
     }
 
     log('有 session 但无保存的密钥，需要输入密码')
@@ -867,23 +881,27 @@ async function getSession() {
 }
 
 /**
- * 使用持久 session 重新派生密钥（无需再次调用 signIn）
- * 用于：用户已有 session（SDK 自动恢复），但 cryptoKey 未派生
- * 此时需要用户重新输入密码来派生密钥
- */
-/**
- * 解锁后用云端密文试解，确认密码派生的密钥正确。
- * 网络失败 / 无环境数据时不挡解锁。
+ * 用云端密文校验密钥是否正确。
+ * - matched / empty / no_ciphertext：通过
+ * - decrypt_failed：密钥不对
+ * - query_failed：网络/权限问题，不能当「通过」
  */
 async function verifyUnlockKey(key) {
   const supabase = getSupabase()
-  if (!supabase || !key) return true
+  if (!supabase || !key) {
+    return { ok: false, reason: 'no_client' }
+  }
   const { data, error } = await supabase
     .from('environments')
     .select('id, username')
     .eq('is_deleted', false)
     .limit(8)
-  if (error || !data?.length) return true
+  if (error) {
+    return { ok: false, reason: 'query_failed', error: error.message }
+  }
+  if (!data?.length) {
+    return { ok: true, reason: 'empty' }
+  }
 
   const { decryptField } = await import('../utils/crypto')
   let tried = 0
@@ -892,12 +910,15 @@ async function verifyUnlockKey(key) {
     tried += 1
     try {
       await decryptField(row.username, key)
-      return true
+      return { ok: true, reason: 'matched' }
     } catch {
-      /* 试下一条：单条损坏不应判整钥错误 */
+      /* 单条损坏继续试 */
     }
   }
-  return tried === 0
+  if (tried === 0) {
+    return { ok: true, reason: 'no_ciphertext' }
+  }
+  return { ok: false, reason: 'decrypt_failed' }
 }
 
 async function unlockWithPassword(password) {
@@ -917,8 +938,11 @@ async function unlockWithPassword(password) {
 
     _saltBytes = salt
     const key = await deriveKey(password, salt, true)
-    const keyOk = await verifyUnlockKey(key)
-    if (!keyOk) {
+    const check = await verifyUnlockKey(key)
+    if (!check.ok) {
+      if (check.reason === 'query_failed' || check.reason === 'no_client') {
+        throw new Error(t('auth.unlockVerifyFailed'))
+      }
       throw new Error(t('auth.passwordWrong'))
     }
     cryptoKey.value = key
