@@ -26,6 +26,13 @@ import {
 } from '../utils/envTrash'
 import { loadPaymentGateSnapshot } from '../utils/paymentGateApi.js'
 import { allowStorageAccess } from '../utils/storageGate.js'
+import {
+  cipherMeta,
+  decryptDiag,
+  errMsg,
+  errType,
+  idSuffix
+} from '../utils/decryptDiag.js'
 
 async function assertStoragePaymentAllowed({ forWrite = false } = {}) {
   try {
@@ -136,7 +143,21 @@ export function useStorage() {
     const wrap = (data, source, error = null) =>
       detailed ? { data, source, error, count: data.length } : data
 
+    const userId = getUserId()
+    decryptDiag('load_envs_start', { userIdSuffix: idSuffix(userId) })
+
     const pay = await assertStoragePaymentAllowed()
+    decryptDiag('load_envs_payment_gate', {
+      userIdSuffix: idSuffix(userId),
+      ok: pay.ok,
+      degraded: !!pay.degraded,
+      switchEnabled: pay.snapshot?.switchEnabled ?? null,
+      isPaid: pay.snapshot?.isPaid ?? null,
+      allow: pay.snapshot?.access?.allow ?? null,
+      reason: pay.snapshot?.access?.reason ?? null,
+      fetchFailed: pay.snapshot?.fetchFailed ?? null,
+      blockedError: pay.ok ? null : 'needPayment'
+    })
     if (!pay.ok) {
       await syncEnvsToSession([])
       return wrap([], 'empty', pay.error)
@@ -146,10 +167,12 @@ export function useStorage() {
     const key = getCryptoKey()
 
     if (!supabase) {
+      decryptDiag('load_envs_no_supabase', { userIdSuffix: idSuffix(userId) })
       await syncEnvsToSession([])
       return wrap([], 'empty', t('storage.supabaseNotInit'))
     }
     if (!key) {
+      decryptDiag('load_envs_no_key', { userIdSuffix: idSuffix(userId) })
       await syncEnvsToSession([])
       return wrap([], 'empty', t('storage.keyNotDerived'))
     }
@@ -167,11 +190,30 @@ export function useStorage() {
         .eq('is_deleted', false)
         .order('sort_order', { ascending: true })
 
-      if (error) throw new Error(t('storage.queryFailed', { msg: error.message }))
+      if (error) {
+        decryptDiag('load_envs_query_fail', {
+          userIdSuffix: idSuffix(userId),
+          errMsg: error.message,
+          errCode: error.code || null
+        })
+        throw new Error(t('storage.queryFailed', { msg: error.message }))
+      }
 
       const { decryptEnv } = await import('../utils/crypto')
 
       const rawRows = data || []
+      decryptDiag('load_envs_rows', {
+        userIdSuffix: idSuffix(userId),
+        rowCount: rawRows.length,
+        sample: rawRows.slice(0, 5).map((row) => ({
+          envIdSuffix: idSuffix(row.id),
+          username: cipherMeta(row.username),
+          password: cipherMeta(row.password),
+          custom_url: cipherMeta(row.custom_url),
+          totp_secret: cipherMeta(row.totp_secret),
+          passkeys: cipherMeta(row.passkeys)
+        }))
+      })
       const envs = []
       const failedIds = []
       for (const row of rawRows) {
@@ -181,6 +223,11 @@ export function useStorage() {
         } catch (decryptErr) {
           failedIds.push(row.id)
           logError(`环境解密失败，跳过: ${row.id}`, decryptErr.message)
+          decryptDiag('load_envs_row_fail', {
+            envIdSuffix: idSuffix(row.id),
+            errType: errType(decryptErr),
+            errMsg: errMsg(decryptErr)
+          })
         }
       }
 
@@ -193,9 +240,20 @@ export function useStorage() {
       }
 
       log('读取成功', { count: envs.length, total: rawRows.length, ids: envs.map(e => e.id) })
+      decryptDiag('load_envs_summary', {
+        userIdSuffix: idSuffix(userId),
+        total: rawRows.length,
+        ok: envs.length,
+        failed: failedIds.length,
+        failedIdSuffixes: failedIds.slice(0, 8).map((id) => idSuffix(id))
+      })
 
       // 有远端行但全部解不开：密钥错误或数据损坏，不回落本地
       if (rawRows.length > 0 && envs.length === 0 && failedIds.length === rawRows.length) {
+        decryptDiag('load_envs_all_decrypt_failed', {
+          userIdSuffix: idSuffix(userId),
+          total: rawRows.length
+        })
         await syncEnvsToSession([])
         return wrap([], 'empty', t('toast.decryptFailed'))
       }
@@ -206,6 +264,11 @@ export function useStorage() {
     } catch (e) {
       logError('从 Supabase 读取失败', e)
       console.error('[Storage] loadEnvironments 异常', e)
+      decryptDiag('load_envs_error', {
+        userIdSuffix: idSuffix(userId),
+        errType: errType(e),
+        errMsg: errMsg(e)
+      })
       await syncEnvsToSession([])
       return wrap([], 'empty', e.message || String(e))
     }

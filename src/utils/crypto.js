@@ -9,6 +9,7 @@
 // ============================================
 
 import { PBKDF2_ITERATIONS, SALT_LENGTH, IV_LENGTH } from './supabaseConfig.js'
+import { cipherMeta, decryptDiag, errMsg, errType } from './decryptDiag.js'
 
 const subtle = (() => {
   if (typeof crypto !== 'undefined' && crypto.subtle) {
@@ -217,19 +218,41 @@ export async function encryptField(plaintext, key) {
 // ============================================
 // 解密单个字段
 // ============================================
-export async function decryptField(ciphertext, key) {
+/**
+ * @param {unknown} ciphertext
+ * @param {CryptoKey} key
+ * @param {{ envId?: string, field?: string, quiet?: boolean }} [diag]
+ */
+export async function decryptField(ciphertext, key, diag = null) {
   if (ciphertext === null || ciphertext === undefined) return null
   if (ciphertext === '') return ''
   if (!key) throw new Error('解密密钥未初始化')
 
+  const meta = cipherMeta(ciphertext)
   let parsed
   try {
     parsed = typeof ciphertext === 'string' ? JSON.parse(ciphertext) : ciphertext
   } catch (e) {
+    if (!diag?.quiet) {
+      decryptDiag('field_parse_fail', {
+        envIdSuffix: diag?.envId ? String(diag.envId).slice(-8) : null,
+        field: diag?.field || null,
+        cipher: meta,
+        errType: errType(e),
+        errMsg: errMsg(e)
+      })
+    }
     throw new Error('密文格式无效（非 JSON）')
   }
 
   if (!parsed.iv || !parsed.ct) {
+    if (!diag?.quiet) {
+      decryptDiag('field_shape_fail', {
+        envIdSuffix: diag?.envId ? String(diag.envId).slice(-8) : null,
+        field: diag?.field || null,
+        cipher: meta
+      })
+    }
     throw new Error('密文格式无效（缺 iv/ct）')
   }
 
@@ -243,7 +266,18 @@ export async function decryptField(ciphertext, key) {
       ct
     )
     return textDecoder.decode(decrypted)
-  } catch {
+  } catch (e) {
+    if (!diag?.quiet) {
+      decryptDiag('field_aes_fail', {
+        envIdSuffix: diag?.envId ? String(diag.envId).slice(-8) : null,
+        field: diag?.field || null,
+        cipher: meta,
+        ivBytes: iv.length,
+        ctBytes: ct.length,
+        errType: errType(e),
+        errMsg: 'aes_gcm_decrypt_failed'
+      })
+    }
     // 调用方（如 useStorage）负责汇总日志，避免每条字段刷屏
     throw new Error('解密失败：密钥不匹配或数据损坏')
   }
@@ -311,6 +345,21 @@ export async function encryptEnv(env, key, userId) {
 // ============================================
 export async function decryptEnv(row, key) {
   if (!row) return null
+  const envId = row.id || null
+  const fieldDiag = (field) => ({ envId, field })
+
+  decryptDiag('env_decrypt_start', {
+    envIdSuffix: envId ? String(envId).slice(-8) : null,
+    aliasLen: row.alias ? String(row.alias).length : 0,
+    fields: {
+      username: cipherMeta(row.username),
+      password: cipherMeta(row.password),
+      custom_url: cipherMeta(row.custom_url),
+      totp_secret: cipherMeta(row.totp_secret),
+      passkeys: cipherMeta(row.passkeys)
+    }
+  })
+
   let passkeys = []
   try {
     if (row.passkeys && row.passkeys !== '[]') {
@@ -324,21 +373,45 @@ export async function decryptEnv(row, key) {
       }
     }
   } catch (e) {
+    decryptDiag('env_passkeys_skip', {
+      envIdSuffix: envId ? String(envId).slice(-8) : null,
+      errType: errType(e),
+      errMsg: errMsg(e),
+      cipher: cipherMeta(row.passkeys)
+    })
     passkeys = []
   }
-  return {
-    id: row.id,
-    alias: row.alias || '',
-    username: await decryptField(row.username, key),
-    password: await decryptField(row.password, key),
-    type: row.type || 'production',
-    customUrl: row.custom_url ? await decryptField(row.custom_url, key) : '',
-    groupId: row.group_id || 'ungrouped',
-    totpSecret: row.totp_secret ? await decryptField(row.totp_secret, key) : '',
-    passkeys: Array.isArray(passkeys) ? passkeys : [],
-    sortOrder: row.sort_order || 0,
-    createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
-    updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : Date.now()
+
+  try {
+    const env = {
+      id: row.id,
+      alias: row.alias || '',
+      username: await decryptField(row.username, key, fieldDiag('username')),
+      password: await decryptField(row.password, key, fieldDiag('password')),
+      type: row.type || 'production',
+      customUrl: row.custom_url ? await decryptField(row.custom_url, key, fieldDiag('custom_url')) : '',
+      groupId: row.group_id || 'ungrouped',
+      totpSecret: row.totp_secret ? await decryptField(row.totp_secret, key, fieldDiag('totp_secret')) : '',
+      passkeys: Array.isArray(passkeys) ? passkeys : [],
+      sortOrder: row.sort_order || 0,
+      createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+      updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : Date.now()
+    }
+    decryptDiag('env_decrypt_ok', {
+      envIdSuffix: envId ? String(envId).slice(-8) : null,
+      aliasLen: env.alias ? String(env.alias).length : 0,
+      hasUsername: !!env.username,
+      hasPassword: env.password != null && env.password !== '',
+      passkeyCount: Array.isArray(env.passkeys) ? env.passkeys.length : 0
+    })
+    return env
+  } catch (e) {
+    decryptDiag('env_decrypt_fail', {
+      envIdSuffix: envId ? String(envId).slice(-8) : null,
+      errType: errType(e),
+      errMsg: errMsg(e)
+    })
+    throw e
   }
 }
 

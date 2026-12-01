@@ -20,6 +20,13 @@ import { t } from '../i18n'
 import { carryTrashFlags } from '../utils/envTrash'
 import { localizeAuthErrorMessage } from '../utils/authErrors'
 import {
+  decryptDiag,
+  emailDomain,
+  errMsg,
+  errType,
+  idSuffix
+} from '../utils/decryptDiag'
+import {
   ensureUserAgreementFromAuthMeta,
   supabaseUserAgreementIo,
   writeUserAgreementOnce
@@ -366,19 +373,34 @@ async function fetchUserSalt(userId) {
   const supabase = getSupabase()
   if (!supabase) throw new Error(t('auth.supabaseNotInit'))
 
+  decryptDiag('salt_fetch_start', { userIdSuffix: idSuffix(userId) })
   const { data, error } = await supabase
     .from('user_secrets')
     .select('salt')
     .eq('user_id', userId)
     .maybeSingle()
 
-  if (error) throw new Error(t('auth.readSaltFailed', { msg: error.message }))
-  if (!data || !data.salt) return null
+  if (error) {
+    decryptDiag('salt_fetch_error', {
+      userIdSuffix: idSuffix(userId),
+      errMsg: error.message,
+      errCode: error.code || null
+    })
+    throw new Error(t('auth.readSaltFailed', { msg: error.message }))
+  }
+  if (!data || !data.salt) {
+    decryptDiag('salt_missing', { userIdSuffix: idSuffix(userId), hasRow: !!data })
+    return null
+  }
 
   const raw = data.salt
 
   // 防御性：检查类型
   if (typeof raw !== 'string') {
+    decryptDiag('salt_type_bad', {
+      userIdSuffix: idSuffix(userId),
+      saltType: typeof raw
+    })
     logError('salt 类型异常', { type: typeof raw, value: raw })
     throw new Error(
       `salt 类型异常：期望字符串，实际为 ${typeof raw}。` +
@@ -394,6 +416,12 @@ async function fetchUserSalt(userId) {
     for (let i = 0; i < binary.length; i++) {
       bytes[i] = binary.charCodeAt(i)
     }
+    decryptDiag('salt_ok', {
+      userIdSuffix: idSuffix(userId),
+      saltEncoding: 'base64',
+      saltBytes: bytes.length,
+      saltB64Len: raw.length
+    })
     return bytes
   } catch (atobErr) {
     // 尝试 2：hex 格式回退（BYTEA 列的 \x... 格式）
@@ -405,6 +433,12 @@ async function fetchUserSalt(userId) {
           bytes[i / 2] = parseInt(hex.substr(i, 2), 16)
         }
         log('salt 以 hex 格式解码成功', { length: bytes.length })
+        decryptDiag('salt_ok', {
+          userIdSuffix: idSuffix(userId),
+          saltEncoding: 'hex',
+          saltBytes: bytes.length,
+          saltRawLen: raw.length
+        })
         return bytes
       } catch (hexErr) {
         logError('salt hex 解码也失败', hexErr)
@@ -418,6 +452,12 @@ async function fetchUserSalt(userId) {
         if (parsed.type === 'Buffer' && Array.isArray(parsed.data)) {
           const bytes = new Uint8Array(parsed.data)
           log('salt 以 JSON Buffer 格式解码成功', { length: bytes.length })
+          decryptDiag('salt_ok', {
+            userIdSuffix: idSuffix(userId),
+            saltEncoding: 'json_buffer',
+            saltBytes: bytes.length,
+            saltRawLen: raw.length
+          })
           return bytes
         }
       } catch (jsonErr) {
@@ -425,6 +465,13 @@ async function fetchUserSalt(userId) {
       }
     }
 
+    decryptDiag('salt_decode_fail', {
+      userIdSuffix: idSuffix(userId),
+      saltRawLen: raw.length,
+      startsWithHex: raw.startsWith('\\x'),
+      startsWithJson: raw.startsWith('{'),
+      errMsg: atobErr.message
+    })
     logError('salt 解码失败', {
       saltPreview: raw.substring(0, 40),
       length: raw.length,
@@ -674,23 +721,46 @@ async function signIn({ email, password }) {
     if (!supabase) throw new Error(t('auth.supabaseNotInit'))
 
     log('登录', { email })
+    decryptDiag('signin_start', {
+      emailDomain: emailDomain(email),
+      passwordLen: password ? String(password).length : 0
+    })
     const { data, error } = await supabase.auth.signInWithPassword({ email, password })
-    if (error) throw error
+    if (error) {
+      decryptDiag('signin_auth_fail', {
+        emailDomain: emailDomain(email),
+        errMsg: error.message,
+        errStatus: error.status || null
+      })
+      throw error
+    }
     if (!data.session || !data.user) {
+      decryptDiag('signin_no_session', { emailDomain: emailDomain(email) })
       throw new Error(t('auth.loginNoSession'))
     }
+    decryptDiag('signin_auth_ok', { userIdSuffix: idSuffix(data.user.id) })
 
     // 拉 salt
     let salt = await fetchUserSalt(data.user.id)
+    let saltCreated = false
     if (!salt) {
       // salt 不存在：可能是注册时未创建（如通过 OAuth 注册或其他途径）
       // 此时为新用户首次登录，创建 salt
       log('salt 不存在，自动创建')
+      decryptDiag('signin_salt_create', { userIdSuffix: idSuffix(data.user.id) })
       salt = await createUserSalt(data.user.id)
+      saltCreated = true
     }
 
     _saltBytes = salt
     cryptoKey.value = await deriveKey(password, salt, true)
+    decryptDiag('signin_key_derived', {
+      userIdSuffix: idSuffix(data.user.id),
+      saltBytes: salt.length,
+      saltCreated,
+      keyAlgo: cryptoKey.value?.algorithm?.name || null
+    })
+    const decryptCheck = await verifyUnlockKey(cryptoKey.value)
     currentUser.value = { id: data.user.id, email: data.user.email }
     isAuthed.value = true
     ensureListener()
@@ -710,9 +780,16 @@ async function signIn({ email, password }) {
     await syncUserAgreementFromAuthUser(data.user)
 
     try { await refreshLocale() } catch { /* 语言失败不挡住登录 */ }
+    decryptDiag('signin_done', {
+      userIdSuffix: idSuffix(data.user.id),
+      decryptOk: decryptCheck.ok,
+      decryptReason: decryptCheck.reason || null,
+      saltCreated
+    })
     log('登录成功', { userId: data.user.id, email: data.user.email })
-    return { success: true }
+    return { success: true, decryptOk: decryptCheck.ok, decryptReason: decryptCheck.reason || null }
   } catch (e) {
+    decryptDiag('signin_error', { errType: errType(e), errMsg: errMsg(e) })
     logError('登录失败', e)
     const message = localizeAuthErrorMessage(e, t)
     authError.value = message
@@ -849,6 +926,10 @@ async function getSession() {
 
     const savedKey = await loadCryptoKey()
     if (savedKey) {
+      decryptDiag('session_restore_key_present', {
+        userIdSuffix: idSuffix(data.session.user.id),
+        emailDomain: emailDomain(data.session.user.email)
+      })
       const check = await verifyUnlockKey(savedKey)
       if (check.ok) {
         // 恢复 salt，供后续改密 / 重加密使用
@@ -861,16 +942,27 @@ async function getSession() {
         isAuthed.value = true
         // 与浮动栏判定对齐：恢复解锁态时写入 sf_isLoggedIn
         await exportUserKeyToSession()
+        decryptDiag('session_restore_ok', {
+          userIdSuffix: idSuffix(data.session.user.id),
+          verifyReason: check.reason || null
+        })
         log('密钥已恢复且通过云端校验，直接进入主页')
         return { hasSession: true, hasKey: true, needPassword: false, deviceMismatch: false }
       }
       // 本地残留错误密钥：清掉，强制重新输入密码
+      decryptDiag('session_restore_key_rejected', {
+        userIdSuffix: idSuffix(data.session.user.id),
+        verifyReason: check.reason || null
+      })
       log('本地密钥无法解密云端数据，要求重新解锁', check)
       await clearCryptoKey()
       cryptoKey.value = null
       return { hasSession: true, hasKey: false, needPassword: true, deviceMismatch: false }
     }
 
+    decryptDiag('session_restore_no_saved_key', {
+      userIdSuffix: idSuffix(data.session.user.id)
+    })
     log('有 session 但无保存的密钥，需要输入密码')
     return { hasSession: true, hasKey: false, needPassword: true, deviceMismatch: false }
 
@@ -889,6 +981,7 @@ async function getSession() {
 async function verifyUnlockKey(key) {
   const supabase = getSupabase()
   if (!supabase || !key) {
+    decryptDiag('verify_key_skip', { reason: !supabase ? 'no_client' : 'no_key' })
     return { ok: false, reason: 'no_client' }
   }
   const { data, error } = await supabase
@@ -897,27 +990,50 @@ async function verifyUnlockKey(key) {
     .eq('is_deleted', false)
     .limit(8)
   if (error) {
+    decryptDiag('verify_key_query_failed', { errMsg: error.message, errCode: error.code || null })
     return { ok: false, reason: 'query_failed', error: error.message }
   }
   if (!data?.length) {
+    decryptDiag('verify_key_empty', { rowCount: 0 })
     return { ok: true, reason: 'empty' }
   }
 
   const { decryptField } = await import('../utils/crypto')
   let tried = 0
+  const failSamples = []
   for (const row of data) {
     if (!row?.username) continue
     tried += 1
     try {
-      await decryptField(row.username, key)
+      await decryptField(row.username, key, {
+        envId: row.id,
+        field: 'username',
+        quiet: true
+      })
+      decryptDiag('verify_key_matched', {
+        tried,
+        sampleIdSuffix: idSuffix(row.id),
+        rowCount: data.length
+      })
       return { ok: true, reason: 'matched' }
-    } catch {
-      /* 单条损坏继续试 */
+    } catch (e) {
+      if (failSamples.length < 3) {
+        failSamples.push({
+          envIdSuffix: idSuffix(row.id),
+          errMsg: errMsg(e)
+        })
+      }
     }
   }
   if (tried === 0) {
+    decryptDiag('verify_key_no_ciphertext', { rowCount: data.length })
     return { ok: true, reason: 'no_ciphertext' }
   }
+  decryptDiag('verify_key_decrypt_failed', {
+    tried,
+    rowCount: data.length,
+    failSamples
+  })
   return { ok: false, reason: 'decrypt_failed' }
 }
 
@@ -931,6 +1047,12 @@ async function unlockWithPassword(password) {
 
     const email = currentUser.value.email
     if (!email) throw new Error(t('auth.noCurrentUser'))
+    const userId = currentUser.value.id
+    decryptDiag('unlock_start', {
+      userIdSuffix: idSuffix(userId),
+      emailDomain: emailDomain(email),
+      passwordLen: password ? String(password).length : 0
+    })
 
     // 用 Auth 校验密码（不要用环境密文反推：密文损坏/密钥不匹配 ≠ 登录密码错）
     const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
@@ -938,8 +1060,18 @@ async function unlockWithPassword(password) {
       password
     })
     if (authErr) {
+      decryptDiag('unlock_auth_fail', {
+        userIdSuffix: idSuffix(userId),
+        emailDomain: emailDomain(email),
+        errMsg: authErr.message,
+        errStatus: authErr.status || null
+      })
       throw new Error(localizeAuthErrorMessage(authErr, t))
     }
+    decryptDiag('unlock_auth_ok', {
+      userIdSuffix: idSuffix(authData?.user?.id || userId),
+      hasSession: !!authData?.session
+    })
     if (authData?.session) {
       await syncSessionToBg(authData.session)
     }
@@ -953,6 +1085,11 @@ async function unlockWithPassword(password) {
 
     _saltBytes = salt
     const key = await deriveKey(password, salt, true)
+    decryptDiag('unlock_key_derived', {
+      userIdSuffix: idSuffix(userId),
+      saltBytes: salt.length,
+      keyAlgo: key?.algorithm?.name || null
+    })
     // Auth 已验密通过：密文解不开 ≠ 密码错。仍放行进主页，由 loadEnvironments 给出可操作提示。
     const decryptCheck = await verifyUnlockKey(key)
     if (!decryptCheck.ok && decryptCheck.reason === 'decrypt_failed') {
@@ -972,6 +1109,11 @@ async function unlockWithPassword(password) {
     await migrateRecoveryKeyIfNeeded(currentUser.value.id, password)
 
     try { await refreshLocale() } catch { /* 语言失败不挡住解锁 */ }
+    decryptDiag('unlock_done', {
+      userIdSuffix: idSuffix(userId),
+      decryptOk: decryptCheck.ok,
+      decryptReason: decryptCheck.reason || null
+    })
     log('解锁成功（用密码派生密钥）', { decryptOk: decryptCheck.ok, decryptReason: decryptCheck.reason })
     return {
       success: true,
@@ -979,6 +1121,7 @@ async function unlockWithPassword(password) {
       decryptReason: decryptCheck.reason || null
     }
   } catch (e) {
+    decryptDiag('unlock_error', { errType: errType(e), errMsg: errMsg(e) })
     logError('解锁失败', e)
     authError.value = e.message || String(e)
     throw e
