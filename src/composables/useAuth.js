@@ -694,7 +694,7 @@ async function signIn({ email, password }) {
     currentUser.value = { id: data.user.id, email: data.user.email }
     isAuthed.value = true
     ensureListener()
-    syncSessionToBg(data.session)
+    await syncSessionToBg(data.session)
     await saveCryptoKey(cryptoKey.value)
     await recordLogin()
     await exportUserKeyToSession()
@@ -807,7 +807,7 @@ async function getSession() {
       email: data.session.user.email
     }
     ensureListener()
-    syncSessionToBg(data.session)
+    await syncSessionToBg(data.session)
 
     // 检查设备码是否匹配
     const deviceCheck = await checkDeviceMatch(data.session.user.id)
@@ -941,7 +941,7 @@ async function unlockWithPassword(password) {
       throw new Error(localizeAuthErrorMessage(authErr, t))
     }
     if (authData?.session) {
-      syncSessionToBg(authData.session)
+      await syncSessionToBg(authData.session)
     }
 
     // 拉 salt 并派生加解密密钥
@@ -953,6 +953,11 @@ async function unlockWithPassword(password) {
 
     _saltBytes = salt
     const key = await deriveKey(password, salt, true)
+    // Auth 已验密通过：密文解不开 ≠ 密码错。仍放行进主页，由 loadEnvironments 给出可操作提示。
+    const decryptCheck = await verifyUnlockKey(key)
+    if (!decryptCheck.ok && decryptCheck.reason === 'decrypt_failed') {
+      log('解锁密码正确但云端密文无法解密', decryptCheck)
+    }
     cryptoKey.value = key
     isAuthed.value = true
     await saveCryptoKey(cryptoKey.value)
@@ -967,8 +972,12 @@ async function unlockWithPassword(password) {
     await migrateRecoveryKeyIfNeeded(currentUser.value.id, password)
 
     try { await refreshLocale() } catch { /* 语言失败不挡住解锁 */ }
-    log('解锁成功（用密码派生密钥）')
-    return { success: true }
+    log('解锁成功（用密码派生密钥）', { decryptOk: decryptCheck.ok, decryptReason: decryptCheck.reason })
+    return {
+      success: true,
+      decryptOk: decryptCheck.ok,
+      decryptReason: decryptCheck.reason || null
+    }
   } catch (e) {
     logError('解锁失败', e)
     authError.value = e.message || String(e)

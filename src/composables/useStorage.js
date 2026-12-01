@@ -41,7 +41,10 @@ async function assertStoragePaymentAllowed({ forWrite = false } = {}) {
     }
     return { ok: true, snapshot, degraded: gate.degraded }
   } catch {
-    /* 提醒阶段读失败不挡；收费阶段靠 RLS */
+    // 读门闩抛错：写操作 fail-closed；读仍放行给 RLS（线上可能尚未收紧 payment RLS）
+    if (forWrite) {
+      return { ok: false, error: t('toolsHub.needPayment'), snapshot: null }
+    }
   }
   return { ok: true, snapshot: null }
 }
