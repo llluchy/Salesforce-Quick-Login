@@ -75,6 +75,7 @@ update on groups for EACH row
 execute FUNCTION touch_updated_at ();
 
 -- ---------- 表：user_secrets 用户密钥 ----------
+-- last_login_*：最近一次扩展账号登录/解锁成功的可读设备快照（见 migrations/login_device_and_logs.sql）
 create table public.user_secrets (
   user_id uuid not null,
   salt text not null,
@@ -83,8 +84,32 @@ create table public.user_secrets (
   recovery_password text null,
   recovery_public_key jsonb null,
   recovery_key_shown boolean null default false,
+  last_login_at timestamp with time zone null,
+  last_login_device text null,
+  last_login_browser text null,
+  last_login_ip text null,
+  last_login_user_agent text null,
   constraint user_secrets_pkey primary key (user_id),
   constraint user_secrets_user_id_fkey foreign KEY (user_id) references auth.users (id) on delete CASCADE
+) TABLESPACE pg_default;
+
+-- ---------- 表：login_logs 登录审计 ----------
+-- 每次登录/解锁/即时注册写一条；RLS 仅本人 SELECT/INSERT（见 migrations/login_device_and_logs.sql）
+create table public.login_logs (
+  id uuid not null default gen_random_uuid (),
+  user_id uuid not null,
+  logged_at timestamp with time zone not null default now(),
+  device text null,
+  browser text null,
+  ip text null,
+  user_agent text null,
+  device_code text null,
+  event_type text not null default 'login'::text,
+  constraint login_logs_pkey primary key (id),
+  constraint login_logs_user_id_fkey foreign KEY (user_id) references auth.users (id) on delete CASCADE,
+  constraint login_logs_event_type_check check (
+    event_type = any (array['login'::text, 'unlock'::text, 'signup'::text])
+  )
 ) TABLESPACE pg_default;
 
 -- ---------- 表：user_metadata 用户设置 ----------
@@ -493,6 +518,15 @@ create policy "secret_select" on public.user_secrets
 create policy "用户可更新自己的 user_secrets" on public.user_secrets
   as PERMISSIVE for UPDATE to authenticated
   using (auth.uid() = user_id);
+
+-- login_logs：仅本人可读可插；无客户端 UPDATE/DELETE
+alter table public.login_logs enable row level security;
+create policy "login_logs_select_own" on public.login_logs
+  as PERMISSIVE for SELECT to authenticated
+  using ((select auth.uid()) = user_id);
+create policy "login_logs_insert_own" on public.login_logs
+  as PERMISSIVE for INSERT to authenticated
+  with check ((select auth.uid()) = user_id);
 
 -- user_metadata：仅本人可读写自己的偏好
 alter table public.user_metadata enable row level security;

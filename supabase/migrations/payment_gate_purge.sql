@@ -133,6 +133,7 @@ begin
   delete from public.groups where user_id = p_user_id;
   delete from public.env_shares where owner_user_id = p_user_id;
   delete from public.saved_soql_queries where user_id = p_user_id;
+  delete from public.login_logs where user_id = p_user_id;
   delete from public.user_secrets where user_id = p_user_id;
 
   -- 重置业务偏好，保留 payment_choice，避免重复提醒语义混乱

@@ -11,6 +11,7 @@
 import { ref, readonly } from 'vue'
 import { getSupabase } from './useSupabase'
 import { deriveKey, generateSalt, bytesToBase64, exportKeyToJwk, getDeviceCode } from '../utils/crypto'
+import { collectLoginDeviceInfo } from '../utils/loginDeviceInfo'
 import { SESSION_KEY_LOGGED_IN, STORAGE_KEY_SESSION } from '../utils/constants'
 import {
   CRYPTO_KEY_STORAGE_KEY,
@@ -241,24 +242,41 @@ async function fetchDeviceCode(userId) {
 }
 
 /**
- * 更新数据库中的设备码
+ * 更新数据库中的设备码，并可选写入最近登录设备快照
+ * @param {string} userId
+ * @param {string} deviceCode
+ * @param {object|null} [deviceInfo] collectLoginDeviceInfo() 结果
  */
-async function updateDeviceCode(userId, deviceCode) {
+async function updateDeviceCode(userId, deviceCode, deviceInfo = null) {
   const supabase = getSupabase()
   if (!supabase) throw new Error(t('auth.supabaseNotInit'))
 
   log('准备更新设备码', { userId, deviceCodePreview: deviceCode.slice(0, 8) + '...' })
 
+  const patch = { device_code: deviceCode }
+  if (deviceInfo) {
+    patch.last_login_at = new Date().toISOString()
+    patch.last_login_device = deviceInfo.device
+    patch.last_login_browser = deviceInfo.browser
+    patch.last_login_ip = deviceInfo.ip
+    patch.last_login_user_agent = deviceInfo.userAgent
+  }
+
   // 尝试 update
   const { data: updateData, error: updateError } = await supabase
     .from('user_secrets')
-    .update({ device_code: deviceCode })
+    .update(patch)
     .eq('user_id', userId)
     .select('user_id, device_code')
 
   if (updateError) {
     logError('update 设备码失败', updateError)
     if (updateError.code === '42703') {
+      // 旧库缺 last_login_* 列：退回只写 device_code
+      if (deviceInfo) {
+        log('last_login_* 列可能不存在，回退只更新 device_code')
+        return updateDeviceCode(userId, deviceCode, null)
+      }
       log('device_code 列不存在，跳过更新')
       return false
     }
@@ -279,6 +297,45 @@ async function updateDeviceCode(userId, deviceCode) {
   
   log('设备码已更新到数据库')
   return true
+}
+
+/**
+ * 登录/解锁成功后：更新 user_secrets 设备快照，并写入 login_logs。
+ * 失败只记日志，不阻断主流程。
+ * @param {string} userId
+ * @param {'login'|'unlock'|'signup'} eventType
+ */
+async function recordAuthDeviceAndLog(userId, eventType) {
+  try {
+    const supabase = getSupabase()
+    if (!supabase || !userId) return
+
+    const deviceCode = await getDeviceCode()
+    const deviceInfo = await collectLoginDeviceInfo()
+    await updateDeviceCode(userId, deviceCode, deviceInfo)
+
+    const { error } = await supabase.from('login_logs').insert({
+      user_id: userId,
+      device: deviceInfo.device,
+      browser: deviceInfo.browser,
+      ip: deviceInfo.ip,
+      user_agent: deviceInfo.userAgent,
+      device_code: deviceCode,
+      event_type: eventType
+    })
+    if (error) {
+      logError('写入 login_logs 失败', error)
+      return
+    }
+    log('已记录登录设备与 login_logs', {
+      eventType,
+      device: deviceInfo.device,
+      browser: deviceInfo.browser,
+      hasIp: !!deviceInfo.ip
+    })
+  } catch (e) {
+    logError('记录登录设备信息失败', e)
+  }
 }
 
 /**
@@ -637,9 +694,7 @@ async function signUp({ email, password, agreementAcceptedAt }) {
       await clearCryptoKey()
       await recordLogin()
       await exportUserKeyToSession()
-      // 更新设备码到数据库
-      const deviceCode = await getDeviceCode()
-      await updateDeviceCode(data.user.id, deviceCode)
+      await recordAuthDeviceAndLog(data.user.id, 'signup')
 
       try {
         await writeUserAgreementOnce(
@@ -753,10 +808,7 @@ async function signIn({ email, password }) {
     await clearCryptoKey()
     await recordLogin()
     await exportUserKeyToSession()
-
-    // 更新设备码到数据库
-    const deviceCode = await getDeviceCode()
-    await updateDeviceCode(data.user.id, deviceCode)
+    await recordAuthDeviceAndLog(data.user.id, 'login')
 
     // 旧用户迁移：若无 recovery 密钥则自动生成
     await migrateRecoveryKeyIfNeeded(data.user.id, password)
@@ -1016,10 +1068,7 @@ async function unlockWithPassword(password) {
     await clearCryptoKey()
     await recordLogin()
     await exportUserKeyToSession()
-
-    // 更新设备码到数据库
-    const deviceCode = await getDeviceCode()
-    await updateDeviceCode(currentUser.value.id, deviceCode)
+    await recordAuthDeviceAndLog(currentUser.value.id, 'unlock')
 
     // 旧用户迁移：若无 recovery 密钥则自动生成
     await migrateRecoveryKeyIfNeeded(currentUser.value.id, password)
