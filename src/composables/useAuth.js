@@ -929,7 +929,22 @@ async function unlockWithPassword(password) {
     const supabase = getSupabase()
     if (!supabase) throw new Error(t('auth.supabaseNotInit'))
 
-    // 拉 salt
+    const email = currentUser.value.email
+    if (!email) throw new Error(t('auth.noCurrentUser'))
+
+    // 用 Auth 校验密码（不要用环境密文反推：密文损坏/密钥不匹配 ≠ 登录密码错）
+    const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
+      email,
+      password
+    })
+    if (authErr) {
+      throw new Error(localizeAuthErrorMessage(authErr, t))
+    }
+    if (authData?.session) {
+      syncSessionToBg(authData.session)
+    }
+
+    // 拉 salt 并派生加解密密钥
     let salt = await fetchUserSalt(currentUser.value.id)
     if (!salt) {
       // salt 丢失，无法解密旧数据
@@ -938,13 +953,6 @@ async function unlockWithPassword(password) {
 
     _saltBytes = salt
     const key = await deriveKey(password, salt, true)
-    const check = await verifyUnlockKey(key)
-    if (!check.ok) {
-      if (check.reason === 'query_failed' || check.reason === 'no_client') {
-        throw new Error(t('auth.unlockVerifyFailed'))
-      }
-      throw new Error(t('auth.passwordWrong'))
-    }
     cryptoKey.value = key
     isAuthed.value = true
     await saveCryptoKey(cryptoKey.value)
@@ -1184,8 +1192,8 @@ function getSalt() {
 }
 
 /**
- * 发送密码恢复邮件（magic link）
- * 用户点击邮件中的链接后跳转到 recover.html，携带 session token
+ * 发送密码恢复邮件（Reset Password 模板）
+ * 用户点击邮件中的链接后跳转到最新 GitHub Pages 的 recover.html，携带 session token
  */
 async function sendRecoveryEmail(email) {
   authError.value = null
@@ -1193,15 +1201,11 @@ async function sendRecoveryEmail(email) {
     const supabase = getSupabase()
     if (!supabase) throw new Error(t('auth.supabaseNotInit'))
 
-    const { error } = await supabase.auth.signInWithOtp({
-      email,
-      options: {
-        emailRedirectTo: RECOVERY_PAGE_URL
-      },
-      shouldCreateUser: false
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: RECOVERY_PAGE_URL
     })
     if (error) throw error
-    log('恢复邮件已发送', { email })
+    log('恢复邮件已发送', { email, redirectTo: RECOVERY_PAGE_URL })
     return { success: true }
   } catch (e) {
     logError('发送恢复邮件失败', e)
