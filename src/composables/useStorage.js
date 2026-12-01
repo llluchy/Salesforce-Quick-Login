@@ -26,8 +26,9 @@ import {
   softDeletePatch
 } from '../utils/envTrash'
 import { loadPaymentGateSnapshot } from '../utils/paymentGateApi.js'
+import { allowStorageAccess } from '../utils/storageGate.js'
 
-async function assertStoragePaymentAllowed() {
+async function assertStoragePaymentAllowed({ forWrite = false } = {}) {
   try {
     // 必须 force：提醒阶段 session 缓存（switch OFF → allow）最长 120s；
     // 开关拨 ON 后若复用旧快照，RLS 会返回 []，后续 cacheSet([]) 会清掉本机密钥。
@@ -35,10 +36,11 @@ async function assertStoragePaymentAllowed() {
       force: true,
       skipSideEffects: true
     })
-    if (snapshot?.access?.allow === false) {
+    const gate = allowStorageAccess(snapshot, { forWrite })
+    if (!gate.ok) {
       return { ok: false, error: t('toolsHub.needPayment'), snapshot }
     }
-    return { ok: true, snapshot }
+    return { ok: true, snapshot, degraded: gate.degraded }
   } catch {
     /* 提醒阶段读失败不挡；收费阶段靠 RLS */
   }
@@ -221,29 +223,45 @@ export function useStorage() {
 
       const rawRows = data || []
       const envs = []
-      let decryptFailures = 0
+      const failedIds = []
       for (const row of rawRows) {
         try {
           const env = await decryptEnv(row, key)
           envs.push(env)
         } catch (decryptErr) {
-          decryptFailures++
-          console.error('[Storage] 环境解密失败', {
-            id: row.id,
-            error: decryptErr.message
-          })
+          failedIds.push(row.id)
           logError(`环境解密失败，跳过: ${row.id}`, decryptErr.message)
         }
+      }
+
+      // 单条云端密文损坏时，尽量用本机明文副本补回，避免「解不开就从列表消失」
+      if (failedIds.length > 0) {
+        const cached = await cacheGet(STORAGE_KEY)
+        if (Array.isArray(cached) && cached.length > 0) {
+          const have = new Set(envs.map((e) => e.id))
+          const failed = new Set(failedIds)
+          for (const item of cached) {
+            if (item?.id && failed.has(item.id) && !have.has(item.id)) {
+              envs.push(item)
+              have.add(item.id)
+            }
+          }
+        }
+        console.warn('[Storage] 部分环境解密失败', {
+          failed: failedIds.length,
+          recovered: envs.length,
+          total: rawRows.length
+        })
       }
 
       log('读取成功', { count: envs.length, total: rawRows.length, ids: envs.map(e => e.id) })
 
       // 有远端行但全部解密失败 ≠ 空云端：保留本机，勿 cacheSet []
-      if (envs.length === 0 && rawRows.length > 0 && decryptFailures === rawRows.length) {
+      if (envs.length === 0 && rawRows.length > 0 && failedIds.length === rawRows.length) {
         const cached = await cacheGet(STORAGE_KEY)
         const result = Array.isArray(cached) ? cached : []
         await syncEnvsToSession(result)
-        return wrap(result, result.length ? 'cache' : 'empty', 'decrypt failed')
+        return wrap(result, result.length ? 'cache' : 'empty', t('toast.decryptCacheFallback'))
       }
 
       // 真·空云端才写 []；收费 ON 未付费时的 RLS 空结果不得清本机密钥
@@ -273,7 +291,7 @@ export function useStorage() {
    */
   const saveEnvironments = async (envs) => {
     log('saveEnvironments', { count: envs?.length || 0 })
-    const pay = await assertStoragePaymentAllowed()
+    const pay = await assertStoragePaymentAllowed({ forWrite: true })
     if (!pay.ok) return { success: false, error: pay.error }
     const supabase = getSupabase()
     const userKey = getCryptoKey()
@@ -497,7 +515,7 @@ export function useStorage() {
 
   const saveGroups = async (groups) => {
     log('saveGroups', { count: groups?.length || 0 })
-    const pay = await assertStoragePaymentAllowed()
+    const pay = await assertStoragePaymentAllowed({ forWrite: true })
     if (!pay.ok) return { success: false, error: pay.error }
     const supabase = getSupabase()
     if (!supabase) return { success: false, error: t('storage.supabaseNotInit') }

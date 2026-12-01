@@ -1101,10 +1101,19 @@ const loadData = async () => {
       groupError: groupResult.error
     })
 
-    // 若走了缓存回退，给用户明确提示，便于排查网络/缓存问题
+    // 缓存回退：区分付费门 / 解密 / 真·同步失败，避免每日解锁误报「云同步失败」
     if (envResult.source === 'cache' || groupResult.source === 'cache') {
       const reason = envResult.error || groupResult.error || t('toast.unknownReason')
-      showToast(t('toast.syncCacheFallback', { reason }), 'error')
+      if (reason === t('toolsHub.needPayment')) {
+        // 付费墙已有独立界面，不再叠一条同步失败 Toast
+      } else if (
+        reason === t('toast.decryptCacheFallback') ||
+        String(reason).includes('decrypt')
+      ) {
+        showToast(t('toast.decryptCacheFallback'), 'error')
+      } else {
+        showToast(t('toast.syncCacheFallback', { reason }), 'error')
+      }
     } else if (envResult.source === 'empty' && envResult.error) {
       showToast(t('toast.syncFailed', { msg: envResult.error }), 'error')
     }

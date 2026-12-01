@@ -392,6 +392,7 @@
     "scanSuccess": "認識に成功しました",
     "scanCancelled": "画面キャプチャ読取をキャンセルしました",
     "syncCacheFallback": "クラウド同期に失敗したためローカルキャッシュを使用します: {reason}",
+    "decryptCacheFallback": "クラウド上の環境を復号できないためローカルキャッシュを使用します。パスワード変更直後の場合は再暗号化するか、該当環境を保存し直してください",
     "syncFailed": "クラウドからデータを読み込めませんでした: {msg}",
     "unknownReason": "不明な理由",
     "loadFailed": "データの読み込みに失敗しました: {msg}",

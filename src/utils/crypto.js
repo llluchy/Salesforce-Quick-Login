@@ -243,15 +243,8 @@ export async function decryptField(ciphertext, key) {
       ct
     )
     return textDecoder.decode(decrypted)
-  } catch (e) {
-    console.error('[decryptField] 解密失败', {
-      ivLength: iv.length,
-      ctLength: ct.length,
-      keyAlgorithm: key?.algorithm?.name,
-      keyLength: key?.algorithm?.length,
-      errorName: e.name,
-      errorMessage: e.message
-    })
+  } catch {
+    // 调用方（如 useStorage）负责汇总日志，避免每条字段刷屏
     throw new Error('解密失败：密钥不匹配或数据损坏')
   }
 }
@@ -322,6 +315,9 @@ export async function decryptEnv(row, key) {
   try {
     if (row.passkeys && row.passkeys !== '[]') {
       if (typeof row.passkeys === 'string') {
+        passkeys = await decryptJson(row.passkeys, key) || []
+      } else if (row.passkeys && typeof row.passkeys === 'object' && row.passkeys.iv && row.passkeys.ct) {
+        // jsonb 存成对象而非字符串时
         passkeys = await decryptJson(row.passkeys, key) || []
       } else if (Array.isArray(row.passkeys)) {
         passkeys = row.passkeys

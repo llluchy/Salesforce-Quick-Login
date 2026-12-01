@@ -871,6 +871,35 @@ async function getSession() {
  * 用于：用户已有 session（SDK 自动恢复），但 cryptoKey 未派生
  * 此时需要用户重新输入密码来派生密钥
  */
+/**
+ * 解锁后用云端密文试解，确认密码派生的密钥正确。
+ * 网络失败 / 无环境数据时不挡解锁。
+ */
+async function verifyUnlockKey(key) {
+  const supabase = getSupabase()
+  if (!supabase || !key) return true
+  const { data, error } = await supabase
+    .from('environments')
+    .select('id, username')
+    .eq('is_deleted', false)
+    .limit(8)
+  if (error || !data?.length) return true
+
+  const { decryptField } = await import('../utils/crypto')
+  let tried = 0
+  for (const row of data) {
+    if (!row?.username) continue
+    tried += 1
+    try {
+      await decryptField(row.username, key)
+      return true
+    } catch {
+      /* 试下一条：单条损坏不应判整钥错误 */
+    }
+  }
+  return tried === 0
+}
+
 async function unlockWithPassword(password) {
   if (!currentUser.value) throw new Error(t('auth.noCurrentUser'))
   authError.value = null
@@ -887,7 +916,12 @@ async function unlockWithPassword(password) {
     }
 
     _saltBytes = salt
-    cryptoKey.value = await deriveKey(password, salt, true)
+    const key = await deriveKey(password, salt, true)
+    const keyOk = await verifyUnlockKey(key)
+    if (!keyOk) {
+      throw new Error(t('auth.passwordWrong'))
+    }
+    cryptoKey.value = key
     isAuthed.value = true
     await saveCryptoKey(cryptoKey.value)
     await recordLogin()
