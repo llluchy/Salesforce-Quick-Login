@@ -568,6 +568,8 @@
         if (row.passkeys && row.passkeys !== '[]') {
           if (typeof row.passkeys === 'string') {
             passkeys = await decryptJson(row.passkeys, key) || []
+          } else if (row.passkeys && typeof row.passkeys === 'object' && row.passkeys.iv && row.passkeys.ct) {
+            passkeys = await decryptJson(row.passkeys, key) || []
           } else if (Array.isArray(row.passkeys)) {
             passkeys = row.passkeys
           }
@@ -587,15 +589,150 @@
         passkeys: Array.isArray(passkeys) ? passkeys : [],
         sortOrder: row.sort_order || 0,
         createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
-        updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : Date.now()
+        updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : Date.now(),
+        is_deleted: !!row.is_deleted,
+        deleted_at: row.deleted_at || null
       }
     }
 
     async function reencryptEnvs(rows, oldUserKey, newUserKey) {
       return Promise.all(rows.map(async (row) => {
         const env = await decryptEnv(row, oldUserKey)
-        return await encryptEnv(env, newUserKey, row.user_id)
+        const encrypted = await encryptEnv(env, newUserKey, row.user_id)
+        // 保留回收标记，避免 upsert 把软删行写成活跃
+        encrypted.is_deleted = !!row.is_deleted
+        encrypted.deleted_at = row.deleted_at || null
+        return encrypted
       }))
+    }
+
+    function recoverDiag(event, detail) {
+      try { console.info('[SFQL-recover]', event, detail || {}) } catch (_) { /* ignore */ }
+    }
+
+    function idSuffix(id) {
+      if (!id || typeof id !== 'string') return null
+      return id.length <= 8 ? id : id.slice(-8)
+    }
+
+    function normalizeRecoveryPublicKey(raw) {
+      if (!raw) return null
+      if (typeof raw === 'string') {
+        try { return JSON.parse(raw) } catch { return null }
+      }
+      // jsonb 可能被存成「字符串包一层」
+      if (typeof raw === 'object' && raw.kty) return raw
+      return null
+    }
+
+    /** 解析恢复密钥文件：支持 v2 {key,x,y}、内嵌 JSON key、顶层 {d,x,y} */
+    function parseRecoveryKeyFile(data) {
+      if (!data || typeof data !== 'object') throw new Error('文件不是 JSON 对象')
+      if (data.d && (data.x || data.y || data.crv || data.kty)) {
+        return { d: data.d, x: data.x || null, y: data.y || null }
+      }
+      if (typeof data.key === 'string') {
+        const trimmed = data.key.trim()
+        if (trimmed.startsWith('{')) {
+          try {
+            const inner = JSON.parse(trimmed)
+            if (inner && inner.d) {
+              return { d: inner.d, x: inner.x || data.x || null, y: inner.y || data.y || null }
+            }
+          } catch (_) { /* fall through */ }
+        }
+        return { d: data.key, x: data.x || null, y: data.y || null }
+      }
+      throw new Error('文件格式不正确，未找到密钥数据')
+    }
+
+    async function establishSessionFromUrl() {
+      const hash = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : ''
+      const search = window.location.search.startsWith('?') ? window.location.search.slice(1) : ''
+      const hashParams = new URLSearchParams(hash)
+      const queryParams = new URLSearchParams(search)
+
+      const errorCode = hashParams.get('error_code') || queryParams.get('error_code')
+      const errorDesc = hashParams.get('error_description') || queryParams.get('error_description')
+      if (errorDesc || errorCode) {
+        return { ok: false, friendly: getFriendlyErrorMessage(errorCode, errorDesc) }
+      }
+
+      const accessToken = hashParams.get('access_token') || queryParams.get('access_token')
+      const refreshToken = hashParams.get('refresh_token') || queryParams.get('refresh_token') || ''
+      if (accessToken) {
+        recoverDiag('session_from_token', { hasRefresh: !!refreshToken })
+        const { error } = await supabaseClient.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken
+        })
+        if (error) return { ok: false, friendly: '链接已过期或无效：' + error.message }
+        return { ok: true }
+      }
+
+      const code = queryParams.get('code')
+      if (code) {
+        recoverDiag('session_from_pkce_code', { codeLen: code.length })
+        const { error } = await supabaseClient.auth.exchangeCodeForSession(code)
+        if (error) return { ok: false, friendly: '链接已过期或无效：' + error.message }
+        return { ok: true }
+      }
+
+      const tokenHash = queryParams.get('token_hash') || hashParams.get('token_hash')
+      const otpType = queryParams.get('type') || hashParams.get('type') || 'recovery'
+      if (tokenHash) {
+        recoverDiag('session_from_token_hash', { type: otpType })
+        const { error } = await supabaseClient.auth.verifyOtp({ token_hash: tokenHash, type: otpType })
+        if (error) return { ok: false, friendly: '链接已过期或无效：' + error.message }
+        return { ok: true }
+      }
+
+      return {
+        ok: false,
+        friendly: '链接参数不完整：未找到 access_token / code。请在插件中重新发起「忘记密码」请求，并直接点击邮件中的链接。'
+      }
+    }
+
+    async function preflightDecryptWithOldPassword(oldPwd, saltB64, userId) {
+      const saltBytes = base64ToBytes(saltB64)
+      const oldKey = await deriveKey(oldPwd, saltBytes, true)
+      const { data: envRows, error } = await supabaseClient
+        .from('environments')
+        .select('*')
+        .eq('user_id', userId)
+      if (error) throw new Error('拉取环境数据失败：' + error.message)
+      const rows = envRows || []
+      recoverDiag('preflight_rows', {
+        userIdSuffix: idSuffix(userId),
+        total: rows.length,
+        active: rows.filter((r) => !r.is_deleted).length
+      })
+      if (rows.length === 0) {
+        return { oldKey, saltBytes, envRows: rows, matched: true, reason: 'empty' }
+      }
+      let matched = 0
+      let firstErr = null
+      for (const row of rows.slice(0, 8)) {
+        try {
+          await decryptField(row.username, oldKey)
+          matched += 1
+          break
+        } catch (e) {
+          if (!firstErr) firstErr = e.message
+        }
+      }
+      recoverDiag('preflight_decrypt', {
+        matched: matched > 0,
+        sampleErr: matched > 0 ? null : firstErr
+      })
+      return {
+        oldKey,
+        saltBytes,
+        envRows: rows,
+        matched: matched > 0,
+        reason: matched > 0 ? 'matched' : 'decrypt_failed',
+        firstErr
+      }
     }
 
     // ============================================
@@ -646,15 +783,19 @@
       // 调试信息：当前 URL、hash 参数
       try {
         const debugBox = document.getElementById('debugBox')
+        const hp = new URLSearchParams(window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '')
+        const qp = new URLSearchParams(window.location.search.startsWith('?') ? window.location.search.slice(1) : '')
         const debug = [
           '当前URL: ' + window.location.href.split('#')[0],
-          'Hash params: ' + (window.location.hash || '(none)'),
-          'access_token: ' + (new URLSearchParams(window.location.hash.substring(1)).get('access_token') ? '已找到' : '缺失'),
-          'refresh_token: ' + (new URLSearchParams(window.location.hash.substring(1)).get('refresh_token') ? '已找到' : '缺失'),
-          'type: ' + (new URLSearchParams(window.location.hash.substring(1)).get('type') || '缺失'),
-          'error_code: ' + (new URLSearchParams(window.location.search.substring(1)).get('error_code') || '无'),
-          'error: ' + (new URLSearchParams(window.location.search.substring(1)).get('error') || '无'),
-          'error_description: ' + (new URLSearchParams(window.location.search.substring(1)).get('error_description') || '无')
+          'Hash: ' + (window.location.hash || '(none)'),
+          'access_token: ' + ((hp.get('access_token') || qp.get('access_token')) ? '已找到' : '缺失'),
+          'refresh_token: ' + ((hp.get('refresh_token') || qp.get('refresh_token')) ? '已找到' : '缺失'),
+          'code: ' + (qp.get('code') ? '已找到' : '缺失'),
+          'token_hash: ' + ((qp.get('token_hash') || hp.get('token_hash')) ? '已找到' : '缺失'),
+          'type: ' + (hp.get('type') || qp.get('type') || '缺失'),
+          'error_code: ' + (qp.get('error_code') || hp.get('error_code') || '无'),
+          'error: ' + (qp.get('error') || hp.get('error') || '无'),
+          'error_description: ' + (qp.get('error_description') || hp.get('error_description') || '无')
         ].join('\n')
         debugBox.textContent = '[调试信息]\n' + debug
         // 如需调试，改为 debugBox.style.display = 'block'
@@ -705,45 +846,16 @@
     })
 
     // ============================================
-    // 初始化：解析 magic link 跳转的 URL hash
+    // 初始化：解析邮件跳转（hash token / PKCE code / token_hash）
     // ============================================
     async function init() {
-      const hash = window.location.hash.substring(1)
-      const params = new URLSearchParams(hash)
-
-      const accessToken = params.get('access_token')
-      const refreshToken = params.get('refresh_token')
-
-      // 检测 Supabase 返回的错误参数（如过期、无效等）
-      const errorCode = params.get('error_code')
-      const errorDesc = params.get('error_description')
-
-      if (errorDesc || errorCode) {
-        const friendlyError = getFriendlyErrorMessage(errorCode, errorDesc)
-        showErrorPageWithDetail(friendlyError)
-        return
-      }
-
-      // 只要有 access_token 就尝试
-      if (!accessToken) {
-        showErrorPageWithDetail('链接参数不完整：未找到 access_token。请在插件中重新发起「忘记密码」请求，并直接点击邮件中的链接。')
-        return
-      }
-
       try {
-        // 设置 session
-        const { error } = await supabaseClient.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken || ''
-        })
-
-        if (error) {
-          console.error('[Recover] setSession 失败:', error)
-          showErrorPageWithDetail('链接已过期或无效：' + error.message)
+        const sessionResult = await establishSessionFromUrl()
+        if (!sessionResult.ok) {
+          showErrorPageWithDetail(sessionResult.friendly)
           return
         }
 
-        // 获取用户信息
         const { data: { user }, error: userErr } = await supabaseClient.auth.getUser()
         if (userErr || !user) {
           console.error('[Recover] getUser 失败:', userErr)
@@ -752,8 +864,11 @@
         }
 
         sessionUserId = user.id
+        recoverDiag('session_user', {
+          userIdSuffix: idSuffix(user.id),
+          emailDomain: (user.email || '').split('@')[1] || null
+        })
 
-        // 拉取 user_secrets
         const { data: secret, error: secretErr } = await supabaseClient
           .from('user_secrets')
           .select('recovery_password, recovery_public_key, salt')
@@ -773,8 +888,20 @@
           showErrorPageWithDetail('该账号尚未设置恢复密钥，无法通过此方式恢复密码。请重新注册或联系支持。')
           return
         }
+        if (!secret.salt) {
+          showErrorPageWithDetail('该账号缺少 salt，无法重加密环境数据。请联系支持。')
+          return
+        }
 
-        secretData = secret
+        secretData = {
+          ...secret,
+          recovery_public_key: normalizeRecoveryPublicKey(secret.recovery_public_key) || secret.recovery_public_key
+        }
+        recoverDiag('secrets_loaded', {
+          hasRecoveryPassword: !!secretData.recovery_password,
+          hasPublicKey: !!normalizeRecoveryPublicKey(secretData.recovery_public_key),
+          saltB64Len: String(secretData.salt || '').length
+        })
         showStep(1)
       } catch (e) {
         console.error('[Recover] 初始化异常:', e)
@@ -783,11 +910,10 @@
     }
 
     // ============================================
-    // 步骤 1：验证恢复密钥
+    // 步骤 1：验证恢复密钥，并预检能否解开环境密文
     // ============================================
     async function handleVerifyKey() {
       const inputEl = document.getElementById('recoveryKey')
-      // 从文件上传中获取完整密钥（含 x,y）
       const keyInput = inputEl.dataset.fullKey
       const btn = document.getElementById('verifyKeyBtn')
 
@@ -800,25 +926,49 @@
       btn.innerHTML = '<span class="loading-spinner"></span> 验证中...'
 
       try {
-        console.log('[Recover] 开始导入私钥, 输入长度:', keyInput.length, '前10字符:', keyInput.substring(0, 10))
+        recoverDiag('verify_key_start', { inputLen: keyInput.length })
         const privateKey = await importPrivateKeyFromD(keyInput)
-        console.log('[Recover] 私钥导入成功，开始解密')
-
-        console.log('[Recover] recovery_password 长度:', (secretData.recovery_password || '').length)
         oldPassword = await decryptWithPrivateKey(secretData.recovery_password, privateKey)
 
         if (!oldPassword) {
           throw new Error('解密结果为空')
         }
 
-        console.log('[Recover] 解密成功, 密码长度:', oldPassword.length)
-        showMessage('step1Message', 'success', '恢复密钥验证成功！')
+        recoverDiag('verify_key_password_ok', { passwordLen: oldPassword.length })
+        showMessage('step1Message', 'info', '恢复密钥有效，正在检查能否解开云端环境...')
+
+        const preflight = await preflightDecryptWithOldPassword(
+          oldPassword,
+          secretData.salt,
+          sessionUserId
+        )
+        window.__recoverPreflight = preflight
+
+        if (!preflight.matched) {
+          oldPassword = null
+          window.__recoverPreflight = null
+          showErrorPageWithDetail(
+            '恢复密钥文件有效，且已解开「登记的登录密码」，但用该密码无法解密云端环境密文。\n\n' +
+            '说明：环境数据不是用这份恢复信息对应的密码加密的（例如曾用其他密钥/流程写过密文）。\n\n' +
+            '请确认上传的是「本账号注册时」下载的原始 salesforce-recovery-key.json；若有更早备份也可再试。\n\n' +
+            '技术细节：' + (preflight.firstErr || 'decrypt_failed')
+          )
+          btn.disabled = false
+          btn.textContent = '验证密钥'
+          return
+        }
+
+        showMessage('step1Message', 'success', '恢复密钥验证成功，可以设置新密码')
         setTimeout(() => {
           showStep(2)
-        }, 800)
+        }, 600)
       } catch (e) {
         console.error('[Recover] 验证失败:', e.name, e.message, e)
-        showErrorPageWithDetail('密钥验证失败，请确认上传的是注册时下载的原始密钥文件')
+        recoverDiag('verify_key_fail', { errName: e.name, errMsg: e.message })
+        showErrorPageWithDetail(
+          '密钥验证失败，请确认上传的是注册时下载的原始密钥文件（含完整 key/x/y）。\n\n' +
+          '错误：' + (e.message || String(e))
+        )
         btn.disabled = false
         btn.textContent = '验证密钥'
       }
@@ -833,35 +983,38 @@
       reader.onload = function(e) {
         try {
           const data = JSON.parse(e.target.result)
-          if (!data.key) {
-            showMessage('step1Message', 'error', '文件格式不正确，未找到密钥数据')
-            return
-          }
-          // 存完整数据供 importPrivateKeyFromD 使用
-          if (data.x && data.y) {
-            document.getElementById('recoveryKey').dataset.fullKey = JSON.stringify({ d: data.key, x: data.x, y: data.y })
-          } else {
-            // v1 旧格式：只有 key，无 x,y
-            document.getElementById('recoveryKey').dataset.fullKey = data.key
-          }
-          document.getElementById('recoveryKey').value = data.key
+          const parsed = parseRecoveryKeyFile(data)
+          const full = parsed.x && parsed.y
+            ? JSON.stringify({ d: parsed.d, x: parsed.x, y: parsed.y })
+            : parsed.d
+          document.getElementById('recoveryKey').dataset.fullKey = full
+          document.getElementById('recoveryKey').value = String(parsed.d || '').slice(0, 12) + '…'
           document.getElementById('verifyKeyBtn').disabled = false
+          recoverDiag('key_file_loaded', {
+            hasXY: !!(parsed.x && parsed.y),
+            type: data.type || null,
+            version: data.version || null
+          })
           showMessage('step1Message', 'success', '密钥文件加载成功')
-        } catch {
-          showMessage('step1Message', 'error', '文件格式不正确，请上传 salesforce-recovery-key.json')
+        } catch (err) {
+          showMessage('step1Message', 'error', err.message || '文件格式不正确，请上传 salesforce-recovery-key.json')
         }
       }
       reader.readAsText(file)
     }
 
     // ============================================
-    // 步骤 2：重置密码（重加密所有数据）
+    // 步骤 2：重置密码（先重加密，再改 Auth）
     // ============================================
     async function handleReset() {
       const newPassword = document.getElementById('newPassword').value
       const confirmPassword = document.getElementById('confirmPassword').value
       const btn = document.getElementById('resetBtn')
 
+      if (!oldPassword) {
+        showMessage('step2Message', 'error', '请先完成恢复密钥验证')
+        return
+      }
       if (!newPassword || newPassword.length < 8) {
         showMessage('step2Message', 'error', '密码至少 8 个字符')
         return
@@ -876,47 +1029,54 @@
       showMessage('step2Message', 'info', '正在重新加密您的数据，请勿关闭页面...')
 
       try {
-        // 1. 派生旧密钥和新密钥
-        const saltBytes = base64ToBytes(secretData.salt)
-        const oldKey = await deriveKey(oldPassword, saltBytes, true)
+        let preflight = window.__recoverPreflight
+        if (!preflight || !preflight.oldKey) {
+          preflight = await preflightDecryptWithOldPassword(oldPassword, secretData.salt, sessionUserId)
+        }
+        if (!preflight.matched) {
+          throw new Error('恢复出的旧密码无法解密环境数据，已中止（不会修改登录密码）')
+        }
+
+        const { oldKey, saltBytes, envRows } = preflight
         const newKey = await deriveKey(newPassword, saltBytes, true)
 
-        // 2. 拉取所有环境数据
-        const { data: envRows, error: envErr } = await supabaseClient
-          .from('environments')
-          .select('*')
-          .eq('user_id', sessionUserId)
-          .eq('is_deleted', false)
-
-        if (envErr) throw new Error('拉取环境数据失败：' + envErr.message)
-
-        // 3. 重加密所有环境数据
         if (envRows && envRows.length > 0) {
           showMessage('step2Message', 'info', `正在重新加密 ${envRows.length} 条环境数据...`)
+          recoverDiag('reencrypt_start', { count: envRows.length })
           const newEnvRows = await reencryptEnvs(envRows, oldKey, newKey)
           const { error: envUpdateErr } = await supabaseClient
             .from('environments')
             .upsert(newEnvRows, { onConflict: 'id' })
           if (envUpdateErr) throw new Error('更新环境数据失败：' + envUpdateErr.message)
+          recoverDiag('reencrypt_ok', { count: newEnvRows.length })
+        } else {
+          recoverDiag('reencrypt_skip_empty', {})
         }
 
-        // 4. 修改 auth 密码
         showMessage('step2Message', 'info', '正在更新账户密码...')
         const { error: pwdErr } = await supabaseClient.auth.updateUser({ password: newPassword })
         if (pwdErr) throw new Error('修改账户密码失败：' + pwdErr.message)
 
-        // 5. 用公钥加密新密码，更新 recovery_password
         showMessage('step2Message', 'info', '正在更新恢复密钥数据...')
-        const publicKey = await importPublicKeyFromJwk(secretData.recovery_public_key)
+        const pub = normalizeRecoveryPublicKey(secretData.recovery_public_key)
+        if (!pub) throw new Error('recovery_public_key 格式无效，无法更新恢复密文')
+        const publicKey = await importPublicKeyFromJwk(pub)
         const newEncryptedPassword = await encryptWithPublicKey(newPassword, publicKey)
-        await supabaseClient
+        const { error: secretUpdateErr } = await supabaseClient
           .from('user_secrets')
           .update({ recovery_password: newEncryptedPassword })
           .eq('user_id', sessionUserId)
+        if (secretUpdateErr) {
+          // Auth 与环境已更新；recovery_password 失败需提示但仍算基本成功
+          console.error('[Recover] 更新 recovery_password 失败:', secretUpdateErr)
+          recoverDiag('recovery_password_update_fail', { err: secretUpdateErr.message })
+        }
 
-        // 6. 成功
+        window.__recoverPreflight = null
+        oldPassword = null
         showSuccess()
       } catch (e) {
+        recoverDiag('reset_fail', { errMsg: e.message })
         showMessage('step2Message', 'error', '重置失败：' + e.message)
         btn.disabled = false
         btn.textContent = '重置密码'
