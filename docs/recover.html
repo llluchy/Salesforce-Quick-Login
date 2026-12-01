@@ -696,17 +696,30 @@
     async function preflightDecryptWithOldPassword(oldPwd, saltB64, userId) {
       const saltBytes = base64ToBytes(saltB64)
       const oldKey = await deriveKey(oldPwd, saltBytes, true)
+      const { count: headCount, error: countErr } = await supabaseClient
+        .from('environments')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId)
+      if (countErr) throw new Error('拉取环境数量失败：' + countErr.message)
       const { data: envRows, error } = await supabaseClient
         .from('environments')
         .select('*')
         .eq('user_id', userId)
       if (error) throw new Error('拉取环境数据失败：' + error.message)
       const rows = envRows || []
+      const expected = headCount || 0
       recoverDiag('preflight_rows', {
         userIdSuffix: idSuffix(userId),
+        headCount: expected,
         total: rows.length,
         active: rows.filter((r) => !r.is_deleted).length
       })
+      if (expected > 0 && rows.length === 0) {
+        throw new Error(`云端有 ${expected} 条环境但本次读到 0 条，已中止（避免只改登录密码）`)
+      }
+      if (expected !== rows.length) {
+        throw new Error(`云端环境数量不一致（应有 ${expected} 条，实际 ${rows.length} 条），已中止`)
+      }
       if (rows.length === 0) {
         return { oldKey, saltBytes, envRows: rows, matched: true, reason: 'empty' }
       }
@@ -1039,6 +1052,7 @@
 
         const { oldKey, saltBytes, envRows } = preflight
         const newKey = await deriveKey(newPassword, saltBytes, true)
+        let reencryptedWithNewKey = false
 
         if (envRows && envRows.length > 0) {
           showMessage('step2Message', 'info', `正在重新加密 ${envRows.length} 条环境数据...`)
@@ -1048,14 +1062,59 @@
             .from('environments')
             .upsert(newEnvRows, { onConflict: 'id' })
           if (envUpdateErr) throw new Error('更新环境数据失败：' + envUpdateErr.message)
+          reencryptedWithNewKey = true
           recoverDiag('reencrypt_ok', { count: newEnvRows.length })
+
+          const probeId = envRows[0].id
+          const { data: probeRow, error: probeErr } = await supabaseClient
+            .from('environments')
+            .select('id, username')
+            .eq('id', probeId)
+            .maybeSingle()
+          if (probeErr || !probeRow) {
+            throw new Error('无法抽检刚写入的密文，已中止修改登录密码')
+          }
+          try {
+            await decryptField(probeRow.username, newKey)
+          } catch {
+            try {
+              const rolled = await reencryptEnvs(newEnvRows, newKey, oldKey)
+              await supabaseClient.from('environments').upsert(rolled, { onConflict: 'id' })
+              reencryptedWithNewKey = false
+            } catch (rollErr) {
+              console.error('[Recover] 抽检失败后回滚密文失败', rollErr)
+            }
+            throw new Error('新密钥无法校验刚写入的云端密文，已中止修改登录密码')
+          }
         } else {
           recoverDiag('reencrypt_skip_empty', {})
         }
 
         showMessage('step2Message', 'info', '正在更新账户密码...')
         const { error: pwdErr } = await supabaseClient.auth.updateUser({ password: newPassword })
-        if (pwdErr) throw new Error('修改账户密码失败：' + pwdErr.message)
+        if (pwdErr) {
+          if (reencryptedWithNewKey) {
+            try {
+              const { data: latest } = await supabaseClient
+                .from('environments')
+                .select('*')
+                .eq('user_id', sessionUserId)
+              const rows = latest || envRows
+              const rolled = await reencryptEnvs(rows, newKey, oldKey)
+              await supabaseClient.from('environments').upsert(rolled, { onConflict: 'id' })
+              reencryptedWithNewKey = false
+              recoverDiag('auth_fail_rollback_ok', { count: rolled.length })
+            } catch (rollErr) {
+              console.error('[Recover] Auth 失败后回滚密文失败', rollErr)
+              throw new Error(
+                '环境已用新密码重加密，但修改登录密码失败：' +
+                  pwdErr.message +
+                  '。请勿反复操作；可用新密码尝试登录或联系支持'
+              )
+            }
+          }
+          throw new Error('修改账户密码失败：' + pwdErr.message)
+        }
 
         showMessage('step2Message', 'info', '正在更新恢复密钥数据...')
         const pub = normalizeRecoveryPublicKey(secretData.recovery_public_key)

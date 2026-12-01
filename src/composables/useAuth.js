@@ -27,6 +27,10 @@ import {
   idSuffix
 } from '../utils/decryptDiag'
 import {
+  assertEnvFetchComplete,
+  canUpdateAuthPassword
+} from '../utils/passwordReencrypt'
+import {
   ensureUserAgreementFromAuthMeta,
   supabaseUserAgreementIo,
   writeUserAgreementOnce
@@ -1131,13 +1135,12 @@ async function unlockWithPassword(password) {
 }
 
 /**
- * 修改密码（关键流程，避免数据丢失）
- * 1. 用旧密码派生旧密钥
- * 2. 拉所有 environments（密文，含 passkeys）
- * 3. 用旧密钥解密 → 用新密码派生新密钥 → 重新加密
- * 4. 批量 upsert 新密文到 Supabase
- * 5. 调用 supabase.auth.updateUser({password}) 修改 auth 密码
- * 6. 更新内存中的 cryptoKey 为新密钥
+ * 修改密码（先密文后 Auth，避免「能登录却解不开」）
+ * 1. head count + 全量拉取，数量必须一致
+ * 2. 旧密钥抽检解密 → 重加密 → upsert
+ * 3. 再用新密钥从云端抽检解密
+ * 4. 仅当以上成功才 updateUser(password)
+ * 5. 若 Auth 失败：尽力用旧密钥写回密文（best-effort 回滚）
  */
 async function changePassword({ oldPassword, newPassword }) {
   if (!currentUser.value) throw new Error(t('auth.notLoggedIn'))
@@ -1146,57 +1149,125 @@ async function changePassword({ oldPassword, newPassword }) {
 
   authError.value = null
   isLoading.value = true
+  let reencryptedWithNewKey = false
+  let oldKey = null
+  let newKey = null
+  let envRows = []
   try {
     const supabase = getSupabase()
     if (!supabase) throw new Error(t('auth.supabaseNotInit'))
 
     log('开始修改密码流程')
+    decryptDiag('change_password_start', { userIdSuffix: idSuffix(currentUser.value.id) })
 
-    // 1. 用旧密码派生旧密钥（与当前 cryptoKey 应该一致）
     if (!_saltBytes) {
-      // 内存中 salt 丢失（如页面刷新后），重新拉取
       _saltBytes = await fetchUserSalt(currentUser.value.id)
       if (!_saltBytes) throw new Error(t('auth.saltMissingChange'))
     }
-    const oldKey = await deriveKey(oldPassword, _saltBytes, true)
+    oldKey = await deriveKey(oldPassword, _saltBytes, true)
 
-    // 2. 拉取所有环境数据
-    const { data: envRows, error: envErr } = await supabase
+    const { count: headCount, error: countErr } = await supabase
+      .from('environments')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', currentUser.value.id)
+    if (countErr) throw new Error(t('auth.fetchEnvsFailed', { msg: countErr.message }))
+
+    const { data, error: envErr } = await supabase
       .from('environments')
       .select('*')
       .eq('user_id', currentUser.value.id)
     if (envErr) throw new Error(t('auth.fetchEnvsFailed', { msg: envErr.message }))
+    envRows = data || []
 
-    // 3. 验证旧密码是否正确（用旧密钥试解密一条环境记录）
-    if (envRows && envRows.length > 0) {
+    const completeness = assertEnvFetchComplete({ headCount: headCount || 0, rows: envRows })
+    if (!completeness.ok) {
+      decryptDiag('change_password_count_incomplete', completeness)
+      throw new Error(t('auth.envCountIncomplete', {
+        expected: completeness.headCount,
+        fetched: completeness.fetched
+      }))
+    }
+
+    const { decryptEnv, decryptField, reencryptEnvs } = await import('../utils/crypto')
+    if (envRows.length > 0) {
       try {
-        const { decryptEnv } = await import('../utils/crypto')
         await decryptEnv(envRows[0], oldKey)
-      } catch (e) {
+      } catch {
         throw new Error(t('auth.oldPasswordWrong'))
       }
     }
 
-    const newKey = await deriveKey(newPassword, _saltBytes, true)
+    newKey = await deriveKey(newPassword, _saltBytes, true)
 
-    // 4. 重加密所有环境数据
-    if (envRows && envRows.length > 0) {
-      const { reencryptEnvs } = await import('../utils/crypto')
+    let envWriteOk = true
+    let verifyNewKeyOk = true
+    if (envRows.length > 0) {
       const newEnvRows = carryTrashFlags(envRows, await reencryptEnvs(envRows, oldKey, newKey))
       const { error: envUpdateErr } = await supabase
         .from('environments').upsert(newEnvRows, { onConflict: 'id' })
       if (envUpdateErr) throw new Error(t('auth.updateEnvsFailed', { msg: envUpdateErr.message }))
+      reencryptedWithNewKey = true
+      envWriteOk = true
+
+      const probeId = envRows[0].id
+      const { data: probeRow, error: probeErr } = await supabase
+        .from('environments')
+        .select('id, username')
+        .eq('id', probeId)
+        .maybeSingle()
+      if (probeErr || !probeRow) {
+        verifyNewKeyOk = false
+      } else {
+        try {
+          await decryptField(probeRow.username, newKey, { envId: probeId, field: 'username', quiet: true })
+          verifyNewKeyOk = true
+        } catch {
+          verifyNewKeyOk = false
+        }
+      }
+      if (!canUpdateAuthPassword({ envWriteOk, verifyNewKeyOk })) {
+        decryptDiag('change_password_verify_failed', { probeIdSuffix: idSuffix(probeId) })
+        // 抽检失败：尽力写回旧密文，避免停在「新密文 + 旧 Auth」
+        try {
+          const rolled = carryTrashFlags(envRows, await reencryptEnvs(
+            (await supabase.from('environments').select('*').eq('user_id', currentUser.value.id)).data || envRows,
+            newKey,
+            oldKey
+          ))
+          await supabase.from('environments').upsert(rolled, { onConflict: 'id' })
+          reencryptedWithNewKey = false
+        } catch (rollErr) {
+          logError('改密抽检失败后回滚密文失败', rollErr)
+        }
+        throw new Error(t('auth.envReencryptVerifyFailed'))
+      }
     }
 
-    // 5. 修改 auth 密码
     const { error: pwdErr } = await supabase.auth.updateUser({ password: newPassword })
-    if (pwdErr) throw new Error(t('auth.changeAuthPasswordFailed', { msg: pwdErr.message }))
+    if (pwdErr) {
+      decryptDiag('change_password_auth_fail', { errMsg: pwdErr.message })
+      if (reencryptedWithNewKey && oldKey && newKey && envRows.length > 0) {
+        try {
+          const { data: latest } = await supabase
+            .from('environments')
+            .select('*')
+            .eq('user_id', currentUser.value.id)
+          const rows = latest || envRows
+          const rolled = carryTrashFlags(rows, await reencryptEnvs(rows, newKey, oldKey))
+          await supabase.from('environments').upsert(rolled, { onConflict: 'id' })
+          reencryptedWithNewKey = false
+          decryptDiag('change_password_rollback_ok', { count: rolled.length })
+        } catch (rollErr) {
+          logError('Auth 失败后回滚密文失败', rollErr)
+          throw new Error(t('auth.authUpdateFailedAfterReencrypt', { msg: pwdErr.message }))
+        }
+      }
+      throw new Error(t('auth.changeAuthPasswordFailed', { msg: pwdErr.message }))
+    }
 
-    // 6. 更新内存中的 cryptoKey 并保存到本地
     cryptoKey.value = newKey
     await saveCryptoKey(newKey)
 
-    // 7. 用公钥加密新密码，更新 recovery_password（不需要私钥）
     try {
       const { data: secretRow } = await supabase
         .from('user_secrets')
@@ -1217,6 +1288,7 @@ async function changePassword({ oldPassword, newPassword }) {
       logError('更新 recovery_password 失败（不影响改密码主流程）', e)
     }
 
+    decryptDiag('change_password_done', { envCount: envRows.length })
     log('修改密码完成')
     return { success: true }
   } catch (e) {
@@ -1229,8 +1301,8 @@ async function changePassword({ oldPassword, newPassword }) {
 }
 
 /**
- * 全量重加密（不修改密码）
- * 用当前密码重新加密所有数据
+ * 全量重加密（不修改 Auth 密码）
+ * 仍强制 head count 与拉取行数一致，避免「空结果」误当无数据成功返回
  */
 async function reencryptAll(password) {
   if (!currentUser.value) throw new Error(t('auth.notLoggedIn'))
@@ -1251,25 +1323,56 @@ async function reencryptAll(password) {
 
     const key = await deriveKey(password, _saltBytes, true)
 
+    const { count: headCount, error: countErr } = await supabase
+      .from('environments')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', currentUser.value.id)
+    if (countErr) throw new Error(t('auth.fetchEnvsFailed', { msg: countErr.message }))
+
     const { data: envRows, error: envErr } = await supabase
       .from('environments')
       .select('*')
       .eq('user_id', currentUser.value.id)
     if (envErr) throw new Error(t('auth.fetchEnvsFailed', { msg: envErr.message }))
+    const rows = envRows || []
 
-    if (envRows && envRows.length > 0) {
+    const completeness = assertEnvFetchComplete({ headCount: headCount || 0, rows })
+    if (!completeness.ok) {
+      decryptDiag('reencrypt_all_count_incomplete', completeness)
+      throw new Error(t('auth.envCountIncomplete', {
+        expected: completeness.headCount,
+        fetched: completeness.fetched
+      }))
+    }
+
+    if (rows.length > 0) {
       try {
         const { decryptEnv } = await import('../utils/crypto')
-        await decryptEnv(envRows[0], key)
-      } catch (e) {
+        await decryptEnv(rows[0], key)
+      } catch {
         throw new Error(t('auth.passwordWrong'))
       }
 
-      const { reencryptEnvs } = await import('../utils/crypto')
-      const newEnvRows = carryTrashFlags(envRows, await reencryptEnvs(envRows, key, key))
+      const { reencryptEnvs, decryptField } = await import('../utils/crypto')
+      const newEnvRows = carryTrashFlags(rows, await reencryptEnvs(rows, key, key))
       const { error: envUpdateErr } = await supabase
         .from('environments').upsert(newEnvRows, { onConflict: 'id' })
       if (envUpdateErr) throw new Error(t('auth.updateEnvsFailed', { msg: envUpdateErr.message }))
+
+      const probeId = rows[0].id
+      const { data: probeRow, error: probeErr } = await supabase
+        .from('environments')
+        .select('id, username')
+        .eq('id', probeId)
+        .maybeSingle()
+      if (probeErr || !probeRow) {
+        throw new Error(t('auth.envReencryptVerifyFailed'))
+      }
+      try {
+        await decryptField(probeRow.username, key, { envId: probeId, field: 'username', quiet: true })
+      } catch {
+        throw new Error(t('auth.envReencryptVerifyFailed'))
+      }
     }
 
     cryptoKey.value = key
