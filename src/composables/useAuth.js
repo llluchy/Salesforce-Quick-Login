@@ -679,8 +679,8 @@ async function signUp({ email, password, agreementAcceptedAt }) {
 
     if (error) throw error
 
-    // 注册时无法写入 user_secrets（邮件确认前 auth.users 尚未创建，外键约束会失败）
-    // user_secrets 的创建移至 welcome.html 首次访问时执行
+    // 无即时 session（需邮件确认）时无法写入 user_secrets（外键/RLS），改由 welcome.html 首次访问创建。
+    // 有即时 session 时在下方写入，并带 hash 打开欢迎页，供确认按钮标记 recovery_key_shown。
 
     if (data.session && data.user) {
       log('注册即登录（无邮件确认）')
@@ -694,6 +694,22 @@ async function signUp({ email, password, agreementAcceptedAt }) {
       await clearCryptoKey()
       await recordLogin()
       await exportUserKeyToSession()
+
+      // 即时登录：先落 user_secrets（shown=false），确认保存后由 welcome 写成 true
+      const { error: secretErr } = await supabase
+        .from('user_secrets')
+        .upsert({
+          user_id: data.user.id,
+          salt: saltB64,
+          recovery_password: encryptedPassword,
+          recovery_public_key: publicKeyJwk,
+          recovery_key_shown: false
+        }, { onConflict: 'user_id' })
+      if (secretErr) {
+        logError('注册写 user_secrets 失败', secretErr)
+        throw secretErr
+      }
+
       await recordAuthDeviceAndLog(data.user.id, 'signup')
 
       try {
@@ -707,11 +723,12 @@ async function signUp({ email, password, agreementAcceptedAt }) {
         throw e
       }
 
-      // 打开 welcome.html 显示恢复密钥
+      // 打开 welcome.html 显示恢复密钥（附带 session，供确认时写 recovery_key_shown）
+      const welcomeWithSession = appendAuthHashToUrl(welcomeUrl, data.session)
       if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
-        chrome.tabs.create({ url: welcomeUrl })
+        chrome.tabs.create({ url: welcomeWithSession })
       } else {
-        window.open(welcomeUrl, '_blank')
+        window.open(welcomeWithSession, '_blank')
       }
 
       try { await refreshLocale() } catch { /* 语言失败不挡住注册 */ }
@@ -1352,6 +1369,21 @@ async function reencryptAll(password) {
 }
 
 /**
+ * 给 welcome/recover 页 URL 附上当前 session hash，供页面 setSession 后写库。
+ * 邮件确认跳转本身会带 hash；扩展内 chrome.tabs.create 必须手动附上。
+ */
+function appendAuthHashToUrl(url, session) {
+  if (!session?.access_token) return url
+  const hash = new URLSearchParams({
+    access_token: session.access_token,
+    refresh_token: session.refresh_token || '',
+    type: 'signup'
+  })
+  const base = String(url).split('#')[0]
+  return `${base}#${hash.toString()}`
+}
+
+/**
  * 旧用户迁移：若无 recovery 密钥则自动生成
  * 在 signIn / unlockWithPassword 成功后调用
  * @param {string} userId - 用户 ID
@@ -1389,8 +1421,12 @@ async function migrateRecoveryKeyIfNeeded(userId, password) {
       })
       .eq('user_id', userId)
 
-    // 打开 welcome.html 显示恢复密钥
-    const welcomeUrl = `${WELCOME_PAGE_URL}?rk=${encodeURIComponent(privateKeyD)}`
+    // 打开 welcome.html 显示恢复密钥（附带 session，确认时写 recovery_key_shown）
+    const { data: sessionData } = await supabase.auth.getSession()
+    const welcomeUrl = appendAuthHashToUrl(
+      `${WELCOME_PAGE_URL}?rk=${encodeURIComponent(privateKeyD)}`,
+      sessionData?.session
+    )
     if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
       chrome.tabs.create({ url: welcomeUrl })
     } else {

@@ -1123,7 +1123,11 @@
         const newEncryptedPassword = await encryptWithPublicKey(newPassword, publicKey)
         const { error: secretUpdateErr } = await supabaseClient
           .from('user_secrets')
-          .update({ recovery_password: newEncryptedPassword })
+          .update({
+            recovery_password: newEncryptedPassword,
+            // 用户已用恢复密钥完成重置，视为已确认持有密钥
+            recovery_key_shown: true
+          })
           .eq('user_id', sessionUserId)
         if (secretUpdateErr) {
           // Auth 与环境已更新；recovery_password 失败需提示但仍算基本成功

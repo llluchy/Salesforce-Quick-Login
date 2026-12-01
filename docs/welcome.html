@@ -201,6 +201,7 @@
         我已下载并安全保存了密钥文件
       </label>
       <button id="confirmBtn" class="btn-primary" disabled style="width:100%">确认</button>
+      <p id="confirmError" class="hidden" style="margin-top:12px;color:#f85149;font-size:13px;line-height:1.5;"></p>
     </div>
 
     <!-- 保存成功提示 -->
@@ -320,8 +321,9 @@
       }
 
       let canShow = true
+      let sessionUserId = null
 
-      // 尝试从 URL hash 恢复 session，首次访问时创建 user_secrets
+      // 尝试从 URL hash 恢复 session；首次访问可创建 user_secrets（shown 仍为 false，确认按钮再写成 true）
       const hash = window.location.hash.substring(1)
       if (hash && saltParam && rpParam && rpkParam) {
         try {
@@ -339,7 +341,8 @@
               const { data: { user } } = await supabaseClient.auth.getUser()
 
               if (user) {
-                // 检查是否已查看过
+                sessionUserId = user.id
+                // 检查是否已确认保存过（确认后链接一次性失效）
                 const { data: existing } = await supabaseClient
                   .from('user_secrets')
                   .select('recovery_key_shown')
@@ -349,7 +352,7 @@
                 if (existing?.recovery_key_shown) {
                   canShow = false
                 } else {
-                  // 首次访问：创建 user_secrets 并标记已查看
+                  // 首次访问：创建/补齐 user_secrets，shown 留给确认按钮写入
                   await supabaseClient
                     .from('user_secrets')
                     .upsert({
@@ -357,7 +360,7 @@
                       salt: saltParam,
                       recovery_password: rpParam,
                       recovery_public_key: rpkParam,
-                      recovery_key_shown: true
+                      recovery_key_shown: false
                     }, { onConflict: 'user_id' })
                 }
 
@@ -389,7 +392,7 @@
           }
         } catch (_) { /* 失败不阻塞，仍展示页面 */ }
       } else if (hash && !saltParam) {
-        // 旧链接（无 salt/rp/rpk），user_secrets 已在注册时创建，检查 recovery_key_shown
+        // 迁移/旧链接（无 salt/rp/rpk）：仅恢复 session 并检查是否已确认，不在加载时写 shown
         try {
           const hashParams = new URLSearchParams(hash)
           const accessToken = hashParams.get('access_token')
@@ -400,6 +403,7 @@
             })
             const { data: { user } } = await supabaseClient.auth.getUser()
             if (user) {
+              sessionUserId = user.id
               const { data: existing } = await supabaseClient
                 .from('user_secrets')
                 .select('recovery_key_shown')
@@ -408,12 +412,6 @@
 
               if (existing?.recovery_key_shown) {
                 canShow = false
-              } else {
-                // 旧格式链接未标记，补标记
-                await supabaseClient
-                  .from('user_secrets')
-                  .update({ recovery_key_shown: true })
-                  .eq('user_id', user.id)
               }
             }
           }
@@ -421,14 +419,14 @@
       }
 
       if (!canShow) {
-        // 密钥已被查看过
+        // 密钥已确认保存过
         document.getElementById('recoverySection').style.display = 'none'
         document.getElementById('welcomeSection').classList.remove('hidden')
         document.getElementById('welcomeSection').innerHTML = `
           <div style="text-align:center;padding:20px 0;">
             <div style="font-size:48px;margin-bottom:16px;opacity:0.6;">🔒</div>
             <h1>链接已失效</h1>
-            <p class="desc">此恢复密钥已被查看过，链接仅一次有效。<br>如果您未保存密钥文件，请注册新账号重新设置。</p>
+            <p class="desc">此恢复密钥已确认保存，链接仅一次有效。<br>如果您未保存密钥文件，请注册新账号重新设置。</p>
           </div>
         `
       } else {
@@ -438,9 +436,11 @@
 
         const confirmCheckbox = document.getElementById('confirmCheckbox')
         const confirmBtn = document.getElementById('confirmBtn')
+        const confirmError = document.getElementById('confirmError')
 
         confirmCheckbox.addEventListener('change', () => {
           confirmBtn.disabled = !confirmCheckbox.checked
+          if (confirmError) confirmError.classList.add('hidden')
         })
 
         // 下载按钮
@@ -462,14 +462,46 @@
           URL.revokeObjectURL(url)
         }
 
-        // 确认按钮
-        confirmBtn.onclick = () => {
+        // 确认按钮：必须写库 recovery_key_shown=true 后才展示成功
+        confirmBtn.onclick = async () => {
           if (!confirmCheckbox.checked) {
             alert('请先勾选「我已下载并安全保存了密钥文件」')
             return
           }
-          document.getElementById('recoverySection').classList.add('hidden')
-          document.getElementById('successSection').classList.remove('hidden')
+          confirmBtn.disabled = true
+          if (confirmError) {
+            confirmError.classList.add('hidden')
+            confirmError.textContent = ''
+          }
+          try {
+            let userId = sessionUserId
+            if (!userId) {
+              const { data: { user } } = await supabaseClient.auth.getUser()
+              userId = user?.id || null
+            }
+            if (!userId) {
+              throw new Error('无法验证登录状态，请从插件重新打开此页面后再确认')
+            }
+            const { data: updated, error: updErr } = await supabaseClient
+              .from('user_secrets')
+              .update({ recovery_key_shown: true })
+              .eq('user_id', userId)
+              .select('user_id')
+            if (updErr) throw updErr
+            if (!updated || updated.length === 0) {
+              throw new Error('未能保存确认状态，请刷新后重试或从插件重新打开此页面')
+            }
+            document.getElementById('recoverySection').classList.add('hidden')
+            document.getElementById('successSection').classList.remove('hidden')
+          } catch (e) {
+            if (confirmError) {
+              confirmError.textContent = e.message || String(e)
+              confirmError.classList.remove('hidden')
+            } else {
+              alert(e.message || String(e))
+            }
+            confirmBtn.disabled = !confirmCheckbox.checked
+          }
         }
       }
     } else {
