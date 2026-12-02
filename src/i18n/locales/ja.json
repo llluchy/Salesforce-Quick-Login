@@ -34,6 +34,8 @@
     "confirmPassword": "パスワード確認",
     "passwordPlaceholder": "8文字以上",
     "confirmPasswordPlaceholder": "パスワードを再入力",
+    "showPassword": "パスワードを表示",
+    "hidePassword": "パスワードを隠す",
     "subtitleUnlock": "本日のアクセスを解除するにはパスワードを入力してください",
     "subtitleLogin": "ログインして環境設定を同期します",
     "subtitleRegister": "アカウントを作成してクラウド同期を開始します",

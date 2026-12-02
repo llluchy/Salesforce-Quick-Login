@@ -54,29 +54,63 @@
       <!-- 密码 -->
       <div class="form-field">
         <label>{{ t('auth.password') }}</label>
-        <input
-          v-model="password"
-          type="password"
-          :autocomplete="isLoginMode ? 'current-password' : 'new-password'"
-          :placeholder="t('auth.passwordPlaceholder')"
-          :disabled="isLoading"
-          tabindex="2"
-          minlength="8"
-          required />
+        <div class="password-input-wrapper">
+          <input
+            v-model="password"
+            :type="showPassword ? 'text' : 'password'"
+            :autocomplete="isLoginMode ? 'current-password' : 'new-password'"
+            :placeholder="t('auth.passwordPlaceholder')"
+            :disabled="isLoading"
+            tabindex="2"
+            minlength="8"
+            required />
+          <button
+            type="button"
+            class="password-toggle"
+            tabindex="-1"
+            :disabled="isLoading"
+            :title="showPassword ? t('auth.hidePassword') : t('auth.showPassword')"
+            :aria-label="showPassword ? t('auth.hidePassword') : t('auth.showPassword')"
+            @click="showPassword = !showPassword">
+            <svg v-if="showPassword" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M1 8s2.5-4.5 7-4.5S15 8 15 8s-2.5 4.5-7 4.5S1 8 1 8z"/><circle cx="8" cy="8" r="2"/>
+            </svg>
+            <svg v-else viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M1 8s2.5-4.5 7-4.5S15 8 15 8s-2.5 4.5-7 4.5S1 8 1 8z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 2.5l11 11"/>
+            </svg>
+          </button>
+        </div>
       </div>
 
       <!-- 确认密码（仅注册） -->
       <div class="form-field" v-if="!isLoginMode && !hasSession">
         <label>{{ t('auth.confirmPassword') }}</label>
-        <input
-          v-model="confirmPassword"
-          type="password"
-          autocomplete="new-password"
-          :placeholder="t('auth.confirmPasswordPlaceholder')"
-          :disabled="isLoading"
-          tabindex="3"
-          minlength="8"
-          required />
+        <div class="password-input-wrapper">
+          <input
+            v-model="confirmPassword"
+            :type="showConfirmPassword ? 'text' : 'password'"
+            autocomplete="new-password"
+            :placeholder="t('auth.confirmPasswordPlaceholder')"
+            :disabled="isLoading"
+            tabindex="3"
+            minlength="8"
+            required />
+          <button
+            type="button"
+            class="password-toggle"
+            tabindex="-1"
+            :disabled="isLoading"
+            :title="showConfirmPassword ? t('auth.hidePassword') : t('auth.showPassword')"
+            :aria-label="showConfirmPassword ? t('auth.hidePassword') : t('auth.showPassword')"
+            @click="showConfirmPassword = !showConfirmPassword">
+            <svg v-if="showConfirmPassword" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M1 8s2.5-4.5 7-4.5S15 8 15 8s-2.5 4.5-7 4.5S1 8 1 8z"/><circle cx="8" cy="8" r="2"/>
+            </svg>
+            <svg v-else viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M1 8s2.5-4.5 7-4.5S15 8 15 8s-2.5 4.5-7 4.5S1 8 1 8z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 2.5l11 11"/>
+            </svg>
+          </button>
+        </div>
       </div>
 
       <!-- 注册：勾选用户协议（打开插件不再弹协议窗） -->
@@ -233,6 +267,8 @@ const submitButtonText = computed(() => {
 const email = ref('')
 const password = ref('')
 const confirmPassword = ref('')
+const showPassword = ref(false)
+const showConfirmPassword = ref(false)
 const agreementChecked = ref(false)
 const errorMessage = ref('')
 const successMessage = ref('')
@@ -251,6 +287,8 @@ const switchMode = (m) => {
   errorMessage.value = ''
   successMessage.value = ''
   confirmPassword.value = ''
+  showPassword.value = false
+  showConfirmPassword.value = false
   agreementChecked.value = false
   showAgreementDialog.value = false
 }
@@ -493,6 +531,37 @@ onMounted(() => {
   color: #0d47a1;
   box-sizing: border-box;
   transition: all 0.15s;
+}
+
+.password-input-wrapper {
+  position: relative;
+}
+
+.password-input-wrapper input {
+  padding-right: 34px;
+}
+
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #5c7a9b;
+  padding: 4px;
+  display: flex;
+  border-radius: 3px;
+}
+
+.password-toggle:hover:not(:disabled) {
+  color: #1976d2;
+}
+
+.password-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .form-field input:focus {

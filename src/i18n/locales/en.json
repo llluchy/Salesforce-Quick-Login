@@ -34,6 +34,8 @@
     "confirmPassword": "Confirm password",
     "passwordPlaceholder": "At least 8 characters",
     "confirmPasswordPlaceholder": "Enter password again",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
     "subtitleUnlock": "Enter your password to unlock today's access",
     "subtitleLogin": "Sign in to sync your environment settings",
     "subtitleRegister": "Create an account to start cloud sync",

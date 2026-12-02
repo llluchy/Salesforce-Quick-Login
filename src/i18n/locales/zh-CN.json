@@ -34,6 +34,8 @@
     "confirmPassword": "确认密码",
     "passwordPlaceholder": "至少 8 位",
     "confirmPasswordPlaceholder": "再次输入密码",
+    "showPassword": "显示密码",
+    "hidePassword": "隐藏密码",
     "subtitleUnlock": "请输入密码以解锁今日访问",
     "subtitleLogin": "登录账户以同步您的环境配置",
     "subtitleRegister": "创建账户开始使用云端同步",
