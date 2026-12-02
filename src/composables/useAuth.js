@@ -10,8 +10,12 @@
 
 import { ref, readonly } from 'vue'
 import { getSupabase } from './useSupabase'
-import { deriveKey, generateSalt, bytesToBase64, exportKeyToJwk, getDeviceCode } from '../utils/crypto'
-import { collectLoginDeviceInfo } from '../utils/loginDeviceInfo'
+import { deriveKey, generateSalt, bytesToBase64, exportKeyToJwk } from '../utils/crypto'
+import {
+  collectLoginDeviceInfo,
+  formatLoginDeviceSummary,
+  isSameLoginDevice
+} from '../utils/loginDeviceInfo'
 import { SESSION_KEY_LOGGED_IN, STORAGE_KEY_SESSION } from '../utils/constants'
 import {
   CRYPTO_KEY_STORAGE_KEY,
@@ -217,85 +221,87 @@ async function clearSessionKeys() {
 }
 
 // ============================================
-// 安装实例 ID（单点登录：一账户一安装）
+// 最近登录设备快照（同设备判断：电脑/OS + 浏览器 + IP）
+// device_code 已废弃，不再读写
 // ============================================
 
 /**
- * 从数据库读取用户的设备码
+ * 读取 user_secrets 上的最近登录设备快照
+ * @returns {Promise<{ device: string|null, browser: string|null, ip: string|null, userAgent: string|null, at: string|null }|null>}
  */
-async function fetchDeviceCode(userId) {
+async function fetchLastLoginSnapshot(userId) {
   const supabase = getSupabase()
   if (!supabase) throw new Error(t('auth.supabaseNotInit'))
 
   const { data, error } = await supabase
     .from('user_secrets')
-    .select('device_code')
+    .select('last_login_device, last_login_browser, last_login_ip, last_login_user_agent, last_login_at')
     .eq('user_id', userId)
     .maybeSingle()
 
   if (error) {
-    logError('读取设备码失败', error)
+    // 旧库尚未加 last_login_* 列：当作无快照，不阻断会话
+    if (error.code === '42703') {
+      log('last_login_* 列不存在，跳过设备快照读取')
+      return null
+    }
+    logError('读取最近登录设备失败', error)
     return null
   }
-  if (!data || !data.device_code) return null
-  return data.device_code
+  if (!data) return null
+  return {
+    device: data.last_login_device || null,
+    browser: data.last_login_browser || null,
+    ip: data.last_login_ip || null,
+    userAgent: data.last_login_user_agent || null,
+    at: data.last_login_at || null
+  }
 }
 
 /**
- * 更新数据库中的设备码，并可选写入最近登录设备快照
+ * 写入最近登录设备快照到 user_secrets（不再写 device_code）
  * @param {string} userId
- * @param {string} deviceCode
- * @param {object|null} [deviceInfo] collectLoginDeviceInfo() 结果
+ * @param {{ device: string|null, browser: string|null, ip: string|null, userAgent: string|null }} deviceInfo
  */
-async function updateDeviceCode(userId, deviceCode, deviceInfo = null) {
+async function updateLastLoginSnapshot(userId, deviceInfo) {
   const supabase = getSupabase()
   if (!supabase) throw new Error(t('auth.supabaseNotInit'))
+  if (!deviceInfo) return false
 
-  log('准备更新设备码', { userId, deviceCodePreview: deviceCode.slice(0, 8) + '...' })
-
-  const patch = { device_code: deviceCode }
-  if (deviceInfo) {
-    patch.last_login_at = new Date().toISOString()
-    patch.last_login_device = deviceInfo.device
-    patch.last_login_browser = deviceInfo.browser
-    patch.last_login_ip = deviceInfo.ip
-    patch.last_login_user_agent = deviceInfo.userAgent
+  const patch = {
+    last_login_at: new Date().toISOString(),
+    last_login_device: deviceInfo.device,
+    last_login_browser: deviceInfo.browser,
+    last_login_ip: deviceInfo.ip,
+    last_login_user_agent: deviceInfo.userAgent
   }
 
-  // 尝试 update
   const { data: updateData, error: updateError } = await supabase
     .from('user_secrets')
     .update(patch)
     .eq('user_id', userId)
-    .select('user_id, device_code')
+    .select('user_id, last_login_at')
 
   if (updateError) {
-    logError('update 设备码失败', updateError)
+    logError('update 最近登录设备失败', updateError)
     if (updateError.code === '42703') {
-      // 旧库缺 last_login_* 列：退回只写 device_code
-      if (deviceInfo) {
-        log('last_login_* 列可能不存在，回退只更新 device_code')
-        return updateDeviceCode(userId, deviceCode, null)
-      }
-      log('device_code 列不存在，跳过更新')
-      return false
+      log('last_login_* 列不存在，跳过设备快照更新')
     }
     return false
   }
-  
-  log('update 设备码返回', { updateData })
-  
-  // update 返回空数组 = RLS 阻止了更新 或 用户记录不存在
-  // 不再尝试 upsert（因为 salt 是 NOT NULL，upsert 必然失败）
+
   if (!updateData || updateData.length === 0) {
-    logError('update 设备码未命中任何行（可能 RLS 策略阻止了 UPDATE，或 user_id 不存在）', {
-      userId,
-      hint: '请在 Supabase 控制台检查 user_secrets 表是否有 UPDATE 策略：CREATE POLICY ... FOR UPDATE USING (auth.uid() = user_id)'
+    logError('update 最近登录设备未命中任何行（可能 RLS 阻止了 UPDATE，或 user_id 不存在）', {
+      userId
     })
     return false
   }
-  
-  log('设备码已更新到数据库')
+
+  log('最近登录设备已更新', {
+    device: deviceInfo.device,
+    browser: deviceInfo.browser,
+    hasIp: !!deviceInfo.ip
+  })
   return true
 }
 
@@ -310,9 +316,8 @@ async function recordAuthDeviceAndLog(userId, eventType) {
     const supabase = getSupabase()
     if (!supabase || !userId) return
 
-    const deviceCode = await getDeviceCode()
     const deviceInfo = await collectLoginDeviceInfo()
-    await updateDeviceCode(userId, deviceCode, deviceInfo)
+    await updateLastLoginSnapshot(userId, deviceInfo)
 
     const { error } = await supabase.from('login_logs').insert({
       user_id: userId,
@@ -320,7 +325,6 @@ async function recordAuthDeviceAndLog(userId, eventType) {
       browser: deviceInfo.browser,
       ip: deviceInfo.ip,
       user_agent: deviceInfo.userAgent,
-      device_code: deviceCode,
       event_type: eventType
     })
     if (error) {
@@ -339,22 +343,23 @@ async function recordAuthDeviceAndLog(userId, eventType) {
 }
 
 /**
- * 检查当前设备是否匹配
- * @returns {Promise<{matched: boolean, serverDeviceCode: string|null, localDeviceCode: string}>}
+ * 检查当前设备是否与服务端最近登录快照一致。
+ * @returns {Promise<{ matched: boolean, previous: object|null, current: object|null }>}
  */
 async function checkDeviceMatch(userId) {
-  const localCode = await getDeviceCode()
-  const serverCode = await fetchDeviceCode(userId)
-  
-  // 服务器没有记录设备码（首次登录或旧数据），视为匹配
-  if (!serverCode) {
-    log('服务器无设备码记录，视为匹配')
-    return { matched: true, serverDeviceCode: null, localDeviceCode: localCode }
-  }
-  
-  const matched = serverCode === localCode
-  log('设备码检查结果', { matched, localCode: localCode.slice(0, 8) + '...', serverCode: serverCode.slice(0, 8) + '...' })
-  return { matched, serverDeviceCode: serverCode, localDeviceCode: localCode }
+  const previous = await fetchLastLoginSnapshot(userId)
+  // 服务端无任何快照时不拉公网 IP，避免启动多等一轮超时
+  const needIp = !!(previous?.ip)
+  const current = await collectLoginDeviceInfo(needIp ? {} : { ip: null })
+  const matched = isSameLoginDevice(previous, current)
+  log('设备环境检查结果', {
+    matched,
+    previous: previous
+      ? { device: previous.device, browser: previous.browser, hasIp: !!previous.ip }
+      : null,
+    current: { device: current.device, browser: current.browser, hasIp: !!current.ip }
+  })
+  return { matched, previous, current }
 }
 
 /**
@@ -909,7 +914,7 @@ async function signOut() {
 /**
  * 启动时恢复 Auth session；主密钥禁止从 local/session JWK 静默恢复。
  * 1. 读 Supabase session
- * 2. 检查安装实例 ID
+ * 2. 用 last_login_device/browser/ip 检查是否同设备环境
  * 3. 清掉 durable 本地业务镜像 / 主密钥 / 未解锁 session 残留
  * 4. 仅当本页内存已有 cryptoKey 且能解云端时才免密进主页（同页未卸载）
  * @returns {Promise<{hasSession: boolean, hasKey: boolean, needPassword: boolean, deviceMismatch: boolean}>}
@@ -941,12 +946,11 @@ async function getSession() {
     ensureListener()
     await syncSessionToBg(data.session)
 
-    // 检查设备码是否匹配
+    // 检查是否与最近登录的电脑/浏览器/IP 一致
     const deviceCheck = await checkDeviceMatch(data.session.user.id)
-    
+
     if (!deviceCheck.matched) {
-      log('设备码不匹配，强制下线')
-      // 强制登出
+      log('登录设备环境不匹配，强制下线')
       try {
         await clearSessionFromBg()
         await resetLocaleAfterLogout()
@@ -963,9 +967,10 @@ async function getSession() {
       await clearUnlockRecord()
       await clearCryptoKey()
       await clearSessionKeys()
-      // 设置错误信息
-      const errorMsg = t('auth.deviceMismatch')
-      authError.value = errorMsg
+      const previousSummary = formatLoginDeviceSummary(deviceCheck.previous)
+      authError.value = previousSummary
+        ? t('auth.deviceMismatchWithDetail', { detail: previousSummary })
+        : t('auth.deviceMismatch')
       return { hasSession: false, hasKey: false, needPassword: true, deviceMismatch: true }
     }
 

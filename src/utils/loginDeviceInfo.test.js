@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  browserFamily,
   collectLoginDeviceInfo,
   fetchClientIp,
+  formatLoginDeviceSummary,
+  isSameLoginDevice,
   parseBrowserLabel,
   parseDeviceLabel
 } from './loginDeviceInfo.js'
@@ -82,5 +85,67 @@ describe('fetchClientIp / collectLoginDeviceInfo', () => {
       userAgent:
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
     })
+  })
+})
+
+describe('isSameLoginDevice / browserFamily / formatLoginDeviceSummary', () => {
+  it('treats empty previous snapshot as same device', () => {
+    assert.equal(isSameLoginDevice(null, { device: 'macOS', browser: 'Chrome 120', ip: '1.1.1.1' }), true)
+    assert.equal(isSameLoginDevice({}, { device: 'macOS' }), true)
+  })
+
+  it('matches same device/browser family/ip and ignores browser major bumps', () => {
+    assert.equal(browserFamily('Chrome 120'), 'chrome')
+    assert.equal(browserFamily('Chrome 121'), 'chrome')
+    assert.equal(
+      isSameLoginDevice(
+        { device: 'Windows 10/11', browser: 'Chrome 120', ip: '203.0.113.10' },
+        { device: 'Windows 10/11', browser: 'Chrome 121', ip: '203.0.113.10' }
+      ),
+      true
+    )
+  })
+
+  it('detects different OS / browser family / IP', () => {
+    assert.equal(
+      isSameLoginDevice(
+        { device: 'Windows 10/11', browser: 'Chrome 120', ip: '203.0.113.10' },
+        { device: 'macOS', browser: 'Chrome 120', ip: '203.0.113.10' }
+      ),
+      false
+    )
+    assert.equal(
+      isSameLoginDevice(
+        { device: 'Windows 10/11', browser: 'Chrome 120', ip: '203.0.113.10' },
+        { device: 'Windows 10/11', browser: 'Firefox 121', ip: '203.0.113.10' }
+      ),
+      false
+    )
+    assert.equal(
+      isSameLoginDevice(
+        { device: 'Windows 10/11', browser: 'Chrome 120', ip: '203.0.113.10' },
+        { device: 'Windows 10/11', browser: 'Chrome 120', ip: '198.51.100.8' }
+      ),
+      false
+    )
+  })
+
+  it('does not fail on missing current IP when previous has IP', () => {
+    assert.equal(
+      isSameLoginDevice(
+        { device: 'macOS', browser: 'Safari 17', ip: '203.0.113.10' },
+        { device: 'macOS', browser: 'Safari 17', ip: null }
+      ),
+      true
+    )
+  })
+
+  it('formats readable summary', () => {
+    assert.equal(
+      formatLoginDeviceSummary({ device: 'macOS', browser: 'Chrome 120', ip: '1.2.3.4' }),
+      'macOS · Chrome 120 · 1.2.3.4'
+    )
+    assert.equal(formatLoginDeviceSummary({ browser: 'Firefox 121' }), 'Firefox 121')
+    assert.equal(formatLoginDeviceSummary(null), '')
   })
 })

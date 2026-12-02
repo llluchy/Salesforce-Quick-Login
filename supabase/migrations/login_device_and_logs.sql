@@ -41,6 +41,7 @@ create table if not exists public.login_logs (
   browser text null,
   ip text null,
   user_agent text null,
+  -- device_code：历史兼容列；新逻辑不再写入（见 deprecate_device_code.sql）
   device_code text null,
   event_type text not null default 'login'::text,
   constraint login_logs_pkey primary key (id),

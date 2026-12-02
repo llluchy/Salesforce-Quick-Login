@@ -76,6 +76,7 @@ execute FUNCTION touch_updated_at ();
 
 -- ---------- 表：user_secrets 用户密钥 ----------
 -- last_login_*：最近一次扩展账号登录/解锁成功的可读设备快照（见 migrations/login_device_and_logs.sql）
+-- device_code：已废弃，客户端不再读写；同设备判断改用 last_login_device/browser/ip
 create table public.user_secrets (
   user_id uuid not null,
   salt text not null,
@@ -95,6 +96,7 @@ create table public.user_secrets (
 
 -- ---------- 表：login_logs 登录审计 ----------
 -- 每次登录/解锁/即时注册写一条；RLS 仅本人 SELECT/INSERT（见 migrations/login_device_and_logs.sql）
+-- device_code：已废弃，新行不再写入；保留列以免丢掉历史审计值
 create table public.login_logs (
   id uuid not null default gen_random_uuid (),
   user_id uuid not null,

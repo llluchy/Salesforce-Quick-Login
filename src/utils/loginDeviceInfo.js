@@ -158,3 +158,59 @@ export async function collectLoginDeviceInfo(options = {}) {
     userAgent: ua || null
   }
 }
+
+function normLabel(value) {
+  const s = typeof value === 'string' ? value.trim() : ''
+  return s || null
+}
+
+/**
+ * 浏览器族名（去掉主版本号），避免自动升级误判为异地登录。
+ * 例：`Chrome 120` → `chrome`
+ * @param {string|null|undefined} label
+ * @returns {string|null}
+ */
+export function browserFamily(label) {
+  const s = normLabel(label)
+  if (!s) return null
+  return s.replace(/\s+\d+(?:\.\d+)*$/u, '').toLowerCase() || null
+}
+
+/**
+ * 判断两次登录是否同一设备环境（电脑/OS + 浏览器族 + IP）。
+ * - 服务端尚无任何上次快照：视为同设备（首次 / 旧数据）
+ * - 仅比较上次有值的字段；当前 IP 取失败时不因 IP 判异地
+ * @param {{ device?: string|null, browser?: string|null, ip?: string|null }|null|undefined} previous
+ * @param {{ device?: string|null, browser?: string|null, ip?: string|null }|null|undefined} current
+ * @returns {boolean}
+ */
+export function isSameLoginDevice(previous, current) {
+  const prev = previous || {}
+  const curr = current || {}
+  const prevDevice = normLabel(prev.device)
+  const prevBrowser = normLabel(prev.browser)
+  const prevIp = normLabel(prev.ip)
+
+  if (!prevDevice && !prevBrowser && !prevIp) return true
+
+  if (prevDevice && prevDevice !== normLabel(curr.device)) return false
+  if (prevBrowser && browserFamily(prevBrowser) !== browserFamily(curr.browser)) return false
+  if (prevIp && normLabel(curr.ip) && prevIp !== normLabel(curr.ip)) return false
+  return true
+}
+
+/**
+ * 把上次登录快照格式成一句可读摘要（缺字段自动跳过）。
+ * @param {{ device?: string|null, browser?: string|null, ip?: string|null }|null|undefined} snapshot
+ * @returns {string}
+ */
+export function formatLoginDeviceSummary(snapshot) {
+  const parts = []
+  const device = normLabel(snapshot?.device)
+  const browser = normLabel(snapshot?.browser)
+  const ip = normLabel(snapshot?.ip)
+  if (device) parts.push(device)
+  if (browser) parts.push(browser)
+  if (ip) parts.push(ip)
+  return parts.join(' · ')
+}

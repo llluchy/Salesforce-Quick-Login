@@ -58,8 +58,7 @@ export function generateSalt() {
 }
 
 // ============================================
-// 安装实例 ID（单点登录：一账户一安装）
-// 不依赖 UA / 屏幕等易变属性，避免同机误报
+// 安装实例 ID（本机稳定标识；同设备判断已改用 last_login_*，不再作服务端 device_code）
 // ============================================
 
 const INSTALL_ID_KEY = 'sf_install_id'
@@ -139,11 +138,6 @@ export async function getInstallId() {
   } finally {
     _installIdPromise = null
   }
-}
-
-/** 兼容旧调用名：返回安装实例 ID，用作服务端 device_code */
-export async function getDeviceCode() {
-  return getInstallId()
 }
 
 // ============================================
