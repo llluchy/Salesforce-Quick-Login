@@ -1704,9 +1704,15 @@ function cropImage(dataUrl, x, y, width, height) {
     syncRailFromBackground();
   });
 
-  // Lightning SPA 可能重建 DOM；每次向 background 重问可见性（登录态可能已变）
+  // Lightning SPA 可能重建 DOM：先按已缓存偏好补挂宿主，再向 background 重问可见性
+  const remountRailIfMissing = () => {
+    if (railVisible === true && !document.getElementById(HOST_ID)) {
+      ensureRail();
+    }
+  };
   const recheck = () => {
     try {
+      remountRailIfMissing();
       syncRailFromBackground();
       if (modalState && !document.getElementById(MODAL_HOST_ID)) {
         modalState = null;
@@ -1716,5 +1722,6 @@ function cropImage(dataUrl, x, y, width, height) {
     }
   };
   setInterval(recheck, 3000);
+  setInterval(remountRailIfMissing, 800);
   document.addEventListener('DOMContentLoaded', recheck, { once: true });
 })();

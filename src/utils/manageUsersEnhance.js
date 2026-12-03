@@ -6,6 +6,27 @@
 export const MANAGE_USERS_MSG_SOURCE = 'sf-ql-manage-users'
 export const MANAGE_USERS_HOST_ID = 'sf-ql-manage-users-float'
 export const MANAGE_USERS_ROW_FLAG = 'data-sf-ql-mu-filter'
+export const TOOL_FLOAT_RAIL_HOST_ID = 'sf-ql-tool-float-rail'
+export const OBJECT_SEARCH_MODAL_HOST_ID = 'sf-ql-object-search-modal'
+
+/** 扩展自建表层宿主：筛选时必须跳过，避免误改/触发壳层重建。 */
+export function isExtensionOverlayHost(node) {
+  if (!node || node.nodeType !== 1) return false
+  const id = node.id || ''
+  if (
+    id === MANAGE_USERS_HOST_ID ||
+    id === TOOL_FLOAT_RAIL_HOST_ID ||
+    id === OBJECT_SEARCH_MODAL_HOST_ID
+  ) {
+    return true
+  }
+  try {
+    if (node.getAttribute && node.getAttribute('data-sf-ql')) return true
+  } catch {
+    /* ignore */
+  }
+  return false
+}
 
 /** Lightning Setup：/lightning/setup/ManageUsers 及其子路径 */
 export function isManageUsersPath(pathname) {
@@ -61,6 +82,7 @@ export function isFilterableTableRow(tr) {
 
 /**
  * 深度遍历（含 open ShadowRoot）收集可筛选行。
+ * 跳过扩展自建 overlay 宿主及其子树，避免误伤浮动栏等。
  * @param {ParentNode} root
  * @returns {HTMLTableRowElement[]}
  */
@@ -72,6 +94,7 @@ export function collectFilterableRows(root) {
     if (!node || seen.has(node)) return
     if (node.nodeType === 1) {
       seen.add(node)
+      if (isExtensionOverlayHost(node)) return
       if (node.tagName === 'TR' && isFilterableTableRow(node)) {
         rows.push(node)
       }

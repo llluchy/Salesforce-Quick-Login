@@ -9,7 +9,11 @@ import {
   applyRowVisibility,
   buildFilterMessage,
   isManageUsersFilterMessage,
-  MANAGE_USERS_ROW_FLAG
+  isExtensionOverlayHost,
+  collectFilterableRows,
+  MANAGE_USERS_ROW_FLAG,
+  MANAGE_USERS_HOST_ID,
+  TOOL_FLOAT_RAIL_HOST_ID
 } from './manageUsersEnhance.js'
 
 describe('isManageUsersPath', () => {
@@ -120,5 +124,67 @@ describe('isFilterableTableRow', () => {
       }),
       false
     )
+  })
+})
+
+describe('extension overlay host skip', () => {
+  it('detects known float hosts', () => {
+    assert.equal(isExtensionOverlayHost({ nodeType: 1, id: MANAGE_USERS_HOST_ID, getAttribute: () => null }), true)
+    assert.equal(isExtensionOverlayHost({ nodeType: 1, id: TOOL_FLOAT_RAIL_HOST_ID, getAttribute: () => null }), true)
+    assert.equal(
+      isExtensionOverlayHost({
+        nodeType: 1,
+        id: '',
+        getAttribute: (name) => (name === 'data-sf-ql' ? 'tool-float-rail' : null)
+      }),
+      true
+    )
+    assert.equal(isExtensionOverlayHost({ nodeType: 1, id: 'other', getAttribute: () => null }), false)
+  })
+
+  it('collectFilterableRows skips overlay host subtrees', () => {
+    const overlayRow = {
+      nodeType: 1,
+      tagName: 'TR',
+      id: '',
+      getAttribute: () => null,
+      closest: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [{}, {}],
+      textContent: 'Hidden In Overlay',
+      children: [],
+      shadowRoot: null
+    }
+    const overlay = {
+      nodeType: 1,
+      tagName: 'DIV',
+      id: TOOL_FLOAT_RAIL_HOST_ID,
+      getAttribute: () => 'tool-float-rail',
+      children: [overlayRow],
+      shadowRoot: null
+    }
+    const pageRow = {
+      nodeType: 1,
+      tagName: 'TR',
+      id: '',
+      getAttribute: () => null,
+      closest: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [{}, {}],
+      textContent: 'Alice Admin',
+      children: [],
+      shadowRoot: null
+    }
+    const root = {
+      nodeType: 1,
+      tagName: 'DIV',
+      id: '',
+      getAttribute: () => null,
+      children: [overlay, pageRow],
+      shadowRoot: null
+    }
+    const rows = collectFilterableRows(root)
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0], pageRow)
   })
 })

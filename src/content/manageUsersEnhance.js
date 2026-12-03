@@ -66,6 +66,15 @@ import {
     return applyRowVisibility(rows, query)
   }
 
+  /**
+   * 顶层 Lightning 壳不要改表格 DOM（易触发 SPA 重建、摘掉通用浮动栏）。
+   * 只向子帧广播；子帧 content script 负责本地筛选。
+   */
+  function applyFilterInThisFrame(query) {
+    if (isTop) return { matched: 0, hidden: 0, total: 0 }
+    return applyLocalFilter(query)
+  }
+
   function reportResult(requestId, stats) {
     const payload = buildFilterResultMessage({
       requestId,
@@ -107,20 +116,13 @@ import {
     if (data.requestId && data.requestId === lastHandledRequestId) return
     if (data.requestId) lastHandledRequestId = data.requestId
 
-    const stats = applyLocalFilter(data.query)
     if (isTop) {
-      onFilterResult(
-        buildFilterResultMessage({
-          requestId: data.requestId,
-          matched: stats.matched,
-          hidden: stats.hidden,
-          total: stats.total,
-          frameHref: location.href
-        })
-      )
-    } else {
-      reportResult(data.requestId, stats)
+      // 顶层只转发，不改壳层 DOM
+      relayToChildFrames(data)
+      return
     }
+    const stats = applyFilterInThisFrame(data.query)
+    reportResult(data.requestId, stats)
     relayToChildFrames(data)
   }
 
@@ -215,12 +217,26 @@ import {
   }
 
   function removePanel() {
-    if (panelHost && panelHost.parentNode) panelHost.parentNode.removeChild(panelHost)
+    // 只卸本功能宿主，绝不碰通用浮动栏 / 其它 sf-ql 节点
+    const host =
+      (panelHost && panelHost.id === MANAGE_USERS_HOST_ID && panelHost) ||
+      document.getElementById(MANAGE_USERS_HOST_ID)
+    if (host && host.id === MANAGE_USERS_HOST_ID) {
+      try {
+        host.remove()
+      } catch {
+        try {
+          if (host.parentNode) host.parentNode.removeChild(host)
+        } catch {
+          /* ignore */
+        }
+      }
+    }
     panelHost = null
     statusEl = null
     inputEl = null
     panelOpen = false
-    // 离开页面时恢复各帧已隐藏的行
+    // 离开页面时恢复各帧已隐藏的行（顶层只广播，不改壳层）
     clearFiltersQuietly()
   }
 
@@ -295,10 +311,15 @@ import {
     const existing = document.getElementById(MANAGE_USERS_HOST_ID)
     if (existing) {
       panelHost = existing
+      // 幂等纠正位置（右侧，相对旧左上再下移约 100px）
+      existing.style.top = '172px'
+      existing.style.right = '48px'
+      existing.style.left = 'auto'
       if (!existing.shadowRoot) return
       statusEl = existing.shadowRoot.querySelector('.status')
       inputEl = existing.shadowRoot.querySelector('.search')
       const shell = existing.shadowRoot.querySelector('.shell')
+      if (shell) shell.style.alignItems = 'flex-end'
       panelOpen = !!(shell && shell.dataset.open === '1')
       return
     }
@@ -309,8 +330,9 @@ import {
     host.style.cssText = [
       'all: initial',
       'position: fixed',
-      'top: 72px',
-      'left: 16px',
+      'top: 172px',
+      'right: 48px',
+      'left: auto',
       'z-index: 2147482800',
       'pointer-events: none',
       'font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
@@ -325,7 +347,7 @@ import {
           pointer-events: none;
           display: flex;
           flex-direction: column;
-          align-items: flex-start;
+          align-items: flex-end;
           gap: 8px;
         }
         .toggle {
