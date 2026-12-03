@@ -136,5 +136,39 @@
   },
   "paymentContactLabel": {
     "message": "疑问 / 联系"
+  },
+  "manageUsersFilterLabel": {
+    "message": "用户列表筛选"
+  },
+  "manageUsersFilterPlaceholder": {
+    "message": "在已显示的用户中筛选…"
+  },
+  "manageUsersFilterButton": {
+    "message": "检索"
+  },
+  "manageUsersFilterClear": {
+    "message": "清除"
+  },
+  "manageUsersFilterHint": {
+    "message": "仅筛选本页已加载且你可见的行，不会请求 Salesforce 或绕过权限"
+  },
+  "manageUsersFilterStatus": {
+    "message": "显示 $MATCHED$ / $TOTAL$ 行（仅本机已加载列表）",
+    "placeholders": {
+      "matched": {
+        "content": "$1",
+        "example": "3"
+      },
+      "total": {
+        "content": "$2",
+        "example": "20"
+      }
+    }
+  },
+  "manageUsersFilterNoRows": {
+    "message": "当前可见区域未找到可筛选的用户行（列表可能仍在加载，或位于扩展未注入的跨域帧）"
+  },
+  "manageUsersFilterCleared": {
+    "message": "已恢复显示本页已加载的行"
   }
 }

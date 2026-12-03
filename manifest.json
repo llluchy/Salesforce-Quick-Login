@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "default_locale": "zh_CN",
   "name": "__MSG_extName__",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "description": "__MSG_extDescription__",
   "permissions": [
     "storage",
@@ -27,7 +27,9 @@
         "https://*.force.com/*",
         "https://*.my.salesforce.com/*",
         "https://*.my.site.com/*",
-        "https://*.cloudforce.com/*"
+        "https://*.cloudforce.com/*",
+        "https://*.salesforce-setup.com/*",
+        "https://*.visualforce.com/*"
       ],
       "js": ["page-world.js"],
       "run_at": "document_start",
@@ -40,10 +42,27 @@
         "https://*.force.com/*",
         "https://*.my.salesforce.com/*",
         "https://*.my.site.com/*",
-        "https://*.cloudforce.com/*"
+        "https://*.cloudforce.com/*",
+        "https://*.salesforce-setup.com/*",
+        "https://*.visualforce.com/*"
       ],
       "js": ["content.js"],
       "run_at": "document_start",
+      "all_frames": true,
+      "world": "ISOLATED"
+    },
+    {
+      "matches": [
+        "https://*.salesforce.com/*",
+        "https://*.force.com/*",
+        "https://*.my.salesforce.com/*",
+        "https://*.my.site.com/*",
+        "https://*.cloudforce.com/*",
+        "https://*.salesforce-setup.com/*",
+        "https://*.visualforce.com/*"
+      ],
+      "js": ["src/content/manageUsersEnhance.js"],
+      "run_at": "document_idle",
       "all_frames": true,
       "world": "ISOLATED"
     }
@@ -60,6 +79,8 @@
         "https://*.my.salesforce.com/*",
         "https://*.my.site.com/*",
         "https://*.cloudforce.com/*",
+        "https://*.salesforce-setup.com/*",
+        "https://*.visualforce.com/*",
         "<all_urls>"
       ]
     }

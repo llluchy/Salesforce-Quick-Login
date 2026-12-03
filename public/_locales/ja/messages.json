@@ -136,5 +136,39 @@
   },
   "paymentContactLabel": {
     "message": "お問い合わせ"
+  },
+  "manageUsersFilterLabel": {
+    "message": "ユーザー一覧フィルタ"
+  },
+  "manageUsersFilterPlaceholder": {
+    "message": "表示中のユーザーを絞り込み…"
+  },
+  "manageUsersFilterButton": {
+    "message": "検索"
+  },
+  "manageUsersFilterClear": {
+    "message": "クリア"
+  },
+  "manageUsersFilterHint": {
+    "message": "このページに読み込み済みで閲覧可能な行のみ絞り込みます。Salesforce へは問い合わせず、権限も迂回しません。"
+  },
+  "manageUsersFilterStatus": {
+    "message": "$MATCHED$ / $TOTAL$ 行を表示（読み込み済み一覧のみ）",
+    "placeholders": {
+      "matched": {
+        "content": "$1",
+        "example": "3"
+      },
+      "total": {
+        "content": "$2",
+        "example": "20"
+      }
+    }
+  },
+  "manageUsersFilterNoRows": {
+    "message": "表示領域に絞り込み可能なユーザー行がありません（読み込み中か、拡張が注入できないクロスオリジン枠の可能性があります）"
+  },
+  "manageUsersFilterCleared": {
+    "message": "このページの読み込み済み行を再表示しました"
   }
 }

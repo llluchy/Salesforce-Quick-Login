@@ -136,5 +136,39 @@
   },
   "paymentContactLabel": {
     "message": "Questions / contact"
+  },
+  "manageUsersFilterLabel": {
+    "message": "User list filter"
+  },
+  "manageUsersFilterPlaceholder": {
+    "message": "Filter users already shown on this page…"
+  },
+  "manageUsersFilterButton": {
+    "message": "Search"
+  },
+  "manageUsersFilterClear": {
+    "message": "Clear"
+  },
+  "manageUsersFilterHint": {
+    "message": "Filters only rows already loaded and visible to you. Does not call Salesforce or bypass permissions."
+  },
+  "manageUsersFilterStatus": {
+    "message": "Showing $MATCHED$ / $TOTAL$ rows (loaded list only)",
+    "placeholders": {
+      "matched": {
+        "content": "$1",
+        "example": "3"
+      },
+      "total": {
+        "content": "$2",
+        "example": "20"
+      }
+    }
+  },
+  "manageUsersFilterNoRows": {
+    "message": "No filterable user rows in the visible area (list may still be loading, or sits in a frame the extension cannot inject)."
+  },
+  "manageUsersFilterCleared": {
+    "message": "Restored all loaded rows on this page"
   }
 }

@@ -20,7 +20,9 @@ const FLOAT_TAB_URLS = [
   'https://*.force.com/*',
   'https://*.my.salesforce.com/*',
   'https://*.my.site.com/*',
-  'https://*.cloudforce.com/*'
+  'https://*.cloudforce.com/*',
+  'https://*.salesforce-setup.com/*',
+  'https://*.visualforce.com/*'
 ]
 
 export async function broadcastToolFloatVisibility(visible) {
