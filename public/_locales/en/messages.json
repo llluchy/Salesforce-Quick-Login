@@ -140,6 +140,15 @@
   "manageUsersFilterLabel": {
     "message": "User list filter"
   },
+  "manageUsersFilterToggle": {
+    "message": "Filter"
+  },
+  "manageUsersFilterOpen": {
+    "message": "Open user filter"
+  },
+  "manageUsersFilterClose": {
+    "message": "Close"
+  },
   "manageUsersFilterPlaceholder": {
     "message": "Filter users already shown on this page…"
   },

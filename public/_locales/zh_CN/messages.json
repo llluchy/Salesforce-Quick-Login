@@ -140,6 +140,15 @@
   "manageUsersFilterLabel": {
     "message": "用户列表筛选"
   },
+  "manageUsersFilterToggle": {
+    "message": "筛选"
+  },
+  "manageUsersFilterOpen": {
+    "message": "打开用户筛选"
+  },
+  "manageUsersFilterClose": {
+    "message": "关闭"
+  },
   "manageUsersFilterPlaceholder": {
     "message": "在已显示的用户中筛选…"
   },

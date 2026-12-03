@@ -140,6 +140,15 @@
   "manageUsersFilterLabel": {
     "message": "ユーザー一覧フィルタ"
   },
+  "manageUsersFilterToggle": {
+    "message": "フィルタ"
+  },
+  "manageUsersFilterOpen": {
+    "message": "ユーザーフィルタを開く"
+  },
+  "manageUsersFilterClose": {
+    "message": "閉じる"
+  },
   "manageUsersFilterPlaceholder": {
     "message": "表示中のユーザーを絞り込み…"
   },

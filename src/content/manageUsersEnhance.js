@@ -1,5 +1,6 @@
 /**
- * ManageUsers Setup：顶栏检索 + 各帧本地筛选已渲染用户行。
+ * ManageUsers Setup：可开关浮动检索面板 + 各帧本地筛选已渲染用户行。
+ * 默认只显示小入口，打开后才展示检索区；表层 Shadow 浮动，不嵌入官方 DOM。
  * 不读 Cookie/凭证，不调 Salesforce API，不写 Org 数据。
  */
 import {
@@ -23,9 +24,10 @@ import {
 
   const isTop = window === window.top
   let lastPath = ''
-  let barHost = null
+  let panelHost = null
   let statusEl = null
   let inputEl = null
+  let panelOpen = false
   let pendingRequestId = ''
   let lastHandledRequestId = ''
   let aggregate = null
@@ -40,7 +42,11 @@ import {
     }
     if (substitutions == null) return fallback
     const arr = Array.isArray(substitutions) ? substitutions : [substitutions]
-    return String(fallback).replace(/\$1/g, arr[0] != null ? String(arr[0]) : '')
+    let out = String(fallback)
+    arr.forEach((v, i) => {
+      out = out.replace(new RegExp(`\\$${i + 1}`, 'g'), v != null ? String(v) : '')
+    })
+    return out
   }
 
   function currentPath() {
@@ -51,7 +57,7 @@ import {
     }
   }
 
-  function applyLocalFilter(query, requestId) {
+  function applyLocalFilter(query) {
     const root = document.documentElement || document.body
     if (!root) {
       return { matched: 0, hidden: 0, total: 0 }
@@ -101,7 +107,7 @@ import {
     if (data.requestId && data.requestId === lastHandledRequestId) return
     if (data.requestId) lastHandledRequestId = data.requestId
 
-    const stats = applyLocalFilter(data.query, data.requestId)
+    const stats = applyLocalFilter(data.query)
     if (isTop) {
       onFilterResult(
         buildFilterResultMessage({
@@ -176,41 +182,135 @@ import {
     onFilterMessage(message)
   }
 
-  function removeBar() {
-    if (barHost && barHost.parentNode) barHost.parentNode.removeChild(barHost)
-    barHost = null
+  function setPanelOpen(open) {
+    panelOpen = !!open
+    if (!panelHost || !panelHost.shadowRoot) return
+    const root = panelHost.shadowRoot
+    const shell = root.querySelector('.shell')
+    const toggle = root.querySelector('[data-act="toggle"]')
+    if (shell) shell.dataset.open = panelOpen ? '1' : '0'
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', panelOpen ? 'true' : 'false')
+      toggle.title = panelOpen
+        ? t('manageUsersFilterClose', '关闭筛选')
+        : t('manageUsersFilterOpen', '打开用户筛选')
+      toggle.setAttribute(
+        'aria-label',
+        panelOpen
+          ? t('manageUsersFilterClose', '关闭筛选')
+          : t('manageUsersFilterOpen', '打开用户筛选')
+      )
+    }
+    if (panelOpen && inputEl) {
+      try {
+        inputEl.focus({ preventScroll: true })
+      } catch {
+        try {
+          inputEl.focus()
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  }
+
+  function removePanel() {
+    if (panelHost && panelHost.parentNode) panelHost.parentNode.removeChild(panelHost)
+    panelHost = null
     statusEl = null
     inputEl = null
+    panelOpen = false
     // 离开页面时恢复各帧已隐藏的行
     clearFiltersQuietly()
   }
 
-  function ensureBar() {
+  function wirePanel(shadow) {
+    const toggle = shadow.querySelector('[data-act="toggle"]')
+    const closeBtn = shadow.querySelector('[data-act="close"]')
+    const search = shadow.querySelector('.search')
+    const searchBtn = shadow.querySelector('[data-act="search"]')
+    const clearBtn = shadow.querySelector('[data-act="clear"]')
+    const label = shadow.querySelector('.label')
+    statusEl = shadow.querySelector('.status')
+    inputEl = search
+
+    label.textContent = t('manageUsersFilterLabel', '用户列表筛选')
+    search.placeholder = t('manageUsersFilterPlaceholder', '在已显示的用户中筛选…')
+    searchBtn.textContent = t('manageUsersFilterButton', '检索')
+    clearBtn.textContent = t('manageUsersFilterClear', '清除')
+    closeBtn.textContent = t('manageUsersFilterClose', '关闭')
+    closeBtn.setAttribute('aria-label', t('manageUsersFilterClose', '关闭筛选'))
+    statusEl.textContent = t(
+      'manageUsersFilterHint',
+      '仅筛选本页已加载且你可见的行，不会请求 Salesforce 或绕过权限'
+    )
+    toggle.textContent = t('manageUsersFilterToggle', '筛选')
+    toggle.title = t('manageUsersFilterOpen', '打开用户筛选')
+    toggle.setAttribute('aria-label', t('manageUsersFilterOpen', '打开用户筛选'))
+    toggle.setAttribute('aria-expanded', 'false')
+    toggle.setAttribute('aria-controls', 'sf-ql-mu-panel')
+
+    const doSearch = () => runFilter(search.value)
+    toggle.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      setPanelOpen(!panelOpen)
+    })
+    closeBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      setPanelOpen(false)
+    })
+    searchBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      doSearch()
+    })
+    clearBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      search.value = ''
+      runFilter('')
+      statusEl.textContent = t('manageUsersFilterCleared', '已恢复显示本页已加载的行')
+    })
+    search.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        doSearch()
+      } else if (e.key === 'Escape') {
+        e.preventDefault()
+        setPanelOpen(false)
+      }
+    })
+  }
+
+  function ensurePanel() {
     if (!isTop) return
     if (!isSalesforceHost(location.hostname)) return
     if (!isManageUsersPath(currentPath())) {
-      if (barHost) removeBar()
+      if (panelHost) removePanel()
       return
     }
 
     const existing = document.getElementById(MANAGE_USERS_HOST_ID)
     if (existing) {
-      barHost = existing
+      panelHost = existing
       if (!existing.shadowRoot) return
       statusEl = existing.shadowRoot.querySelector('.status')
       inputEl = existing.shadowRoot.querySelector('.search')
+      const shell = existing.shadowRoot.querySelector('.shell')
+      panelOpen = !!(shell && shell.dataset.open === '1')
       return
     }
 
     const host = document.createElement('div')
     host.id = MANAGE_USERS_HOST_ID
-    host.setAttribute('data-sf-ql', 'manage-users-bar')
+    host.setAttribute('data-sf-ql', 'manage-users-float')
     host.style.cssText = [
       'all: initial',
       'position: fixed',
-      'top: 12px',
-      'left: 50%',
-      'transform: translateX(-50%)',
+      'top: 72px',
+      'left: 16px',
       'z-index: 2147482800',
       'pointer-events: none',
       'font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
@@ -221,20 +321,50 @@ import {
       <style>
         :host { all: initial; }
         * { box-sizing: border-box; }
-        .bar {
-          pointer-events: auto;
+        .shell {
+          pointer-events: none;
           display: flex;
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 8px;
+        }
+        .toggle {
+          pointer-events: auto;
+          height: 32px;
+          padding: 0 12px;
+          border-radius: 999px;
+          border: 1px solid #0288d1;
+          background: #0288d1;
+          color: #fff;
+          font-size: 12px;
+          font-weight: 700;
+          letter-spacing: 0.02em;
+          cursor: pointer;
+          box-shadow: 0 6px 16px rgba(2, 136, 209, 0.28);
+        }
+        .toggle:hover { filter: brightness(1.04); }
+        .panel {
+          pointer-events: auto;
+          display: none;
           flex-wrap: wrap;
           align-items: center;
           gap: 8px;
-          padding: 8px 10px;
+          padding: 10px 12px;
           background: #ffffff;
           border: 1px solid #c9d3e0;
           border-radius: 10px;
           box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
           color: #0f172a;
-          min-width: min(520px, 92vw);
-          max-width: 92vw;
+          min-width: min(420px, 88vw);
+          max-width: min(520px, 92vw);
+        }
+        .shell[data-open="1"] .panel { display: flex; }
+        .header {
+          flex: 1 1 100%;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
         }
         .label {
           font-size: 12px;
@@ -242,6 +372,18 @@ import {
           color: #334155;
           white-space: nowrap;
         }
+        .close {
+          height: 28px;
+          padding: 0 10px;
+          border-radius: 8px;
+          border: 1px solid #cbd5e1;
+          background: #fff;
+          color: #475569;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .close:hover { background: #f8fafc; }
         .search {
           flex: 1 1 160px;
           min-width: 140px;
@@ -277,50 +419,22 @@ import {
           min-height: 16px;
         }
       </style>
-      <div class="bar" part="bar">
-        <span class="label"></span>
-        <input class="search" type="search" autocomplete="off" spellcheck="false" />
-        <button type="button" class="btn primary" data-act="search"></button>
-        <button type="button" class="btn secondary" data-act="clear"></button>
-        <div class="status" aria-live="polite"></div>
+      <div class="shell" data-open="0">
+        <button type="button" class="toggle" data-act="toggle"></button>
+        <div class="panel" id="sf-ql-mu-panel" part="panel" role="dialog" aria-modal="false">
+          <div class="header">
+            <span class="label"></span>
+            <button type="button" class="close" data-act="close"></button>
+          </div>
+          <input class="search" type="search" autocomplete="off" spellcheck="false" />
+          <button type="button" class="btn primary" data-act="search"></button>
+          <button type="button" class="btn secondary" data-act="clear"></button>
+          <div class="status" aria-live="polite"></div>
+        </div>
       </div>
     `
 
-    const label = shadow.querySelector('.label')
-    const search = shadow.querySelector('.search')
-    const searchBtn = shadow.querySelector('[data-act="search"]')
-    const clearBtn = shadow.querySelector('[data-act="clear"]')
-    statusEl = shadow.querySelector('.status')
-    inputEl = search
-
-    label.textContent = t('manageUsersFilterLabel', '用户列表筛选')
-    search.placeholder = t('manageUsersFilterPlaceholder', '在已显示的用户中筛选…')
-    searchBtn.textContent = t('manageUsersFilterButton', '检索')
-    clearBtn.textContent = t('manageUsersFilterClear', '清除')
-    statusEl.textContent = t(
-      'manageUsersFilterHint',
-      '仅筛选本页已加载且你可见的行，不会请求 Salesforce 或绕过权限'
-    )
-
-    const doSearch = () => runFilter(search.value)
-    searchBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      doSearch()
-    })
-    clearBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      search.value = ''
-      runFilter('')
-      statusEl.textContent = t('manageUsersFilterCleared', '已恢复显示本页已加载的行')
-    })
-    search.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault()
-        doSearch()
-      }
-    })
+    wirePanel(shadow)
 
     const mount = () => {
       if (!document.documentElement || document.getElementById(MANAGE_USERS_HOST_ID)) return
@@ -329,19 +443,20 @@ import {
     if (document.documentElement) mount()
     else document.addEventListener('DOMContentLoaded', mount, { once: true })
 
-    barHost = host
+    panelHost = host
+    setPanelOpen(false)
   }
 
   function syncRoute() {
     if (!isTop) return
     if (!isSalesforceHost(location.hostname)) return
     const path = currentPath()
-    if (path === lastPath && barHost && document.getElementById(MANAGE_USERS_HOST_ID)) {
+    if (path === lastPath && panelHost && document.getElementById(MANAGE_USERS_HOST_ID)) {
       return
     }
     lastPath = path
-    if (isManageUsersPath(path)) ensureBar()
-    else if (barHost) removeBar()
+    if (isManageUsersPath(path)) ensurePanel()
+    else if (panelHost) removePanel()
   }
 
   // 子帧：只负责收消息做本地筛选；顶层额外做路由挂卸

@@ -4,7 +4,7 @@
  */
 
 export const MANAGE_USERS_MSG_SOURCE = 'sf-ql-manage-users'
-export const MANAGE_USERS_HOST_ID = 'sf-ql-manage-users-bar'
+export const MANAGE_USERS_HOST_ID = 'sf-ql-manage-users-float'
 export const MANAGE_USERS_ROW_FLAG = 'data-sf-ql-mu-filter'
 
 /** Lightning Setup：/lightning/setup/ManageUsers 及其子路径 */
