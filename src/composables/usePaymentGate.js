@@ -6,7 +6,7 @@
 import { computed, readonly, ref } from 'vue'
 import { getSupabase } from './useSupabase'
 import { useAuth } from './useAuth'
-import { STORAGE_KEY, STORAGE_KEY_GROUPS } from '../utils/constants.js'
+import { STORAGE_KEY, STORAGE_KEY_GROUPS, STORAGE_KEY_SESSION } from '../utils/constants.js'
 import {
   createCheckoutSession,
   loadPaymentGateSnapshot
@@ -83,7 +83,21 @@ export function usePaymentGate() {
         let accessToken = session?.access_token || null
         let userId = session?.user?.id || currentUser.value?.id || null
 
-        if (!accessToken && isAuthed.value) {
+        // 优先复用 getSession 已写入的 background session，避免再打一轮 auth.getSession
+        if (!accessToken && typeof chrome !== 'undefined' && chrome.storage?.local?.get) {
+          try {
+            const data = await chrome.storage.local.get(STORAGE_KEY_SESSION)
+            const stored = data?.[STORAGE_KEY_SESSION]
+            if (stored?.access_token) {
+              accessToken = stored.access_token
+              userId = stored.user?.id || userId
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+
+        if (!accessToken && (isAuthed.value || currentUser.value?.id)) {
           try {
             const supabase = getSupabase()
             const { data } = await supabase.auth.getSession()

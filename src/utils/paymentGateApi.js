@@ -283,15 +283,36 @@ export async function loadPaymentGateSnapshot(options = {}) {
   }
   let fetchFailed = false
 
-  try {
-    switchEnabled = await fetchPaymentMasterEnabled({
-      accessToken,
-      supabaseUrl: options.supabaseUrl,
-      anonKey: options.anonKey,
-      fetchImpl: options.fetchImpl
-    })
+  // 已登录：总开关与 billing/choice 无串行依赖，并行拉取以缩短冷启动
+  const masterPromise = fetchPaymentMasterEnabled({
+    accessToken,
+    supabaseUrl: options.supabaseUrl,
+    anonKey: options.anonKey,
+    fetchImpl: options.fetchImpl
+  }).then(
+    (enabled) => ({ ok: true, enabled }),
+    () => ({ ok: false })
+  )
+  const billingPromise =
+    isAuthed && accessToken && userId
+      ? fetchOwnBillingSnapshot({
+          accessToken,
+          userId,
+          supabaseUrl: options.supabaseUrl,
+          anonKey: options.anonKey,
+          fetchImpl: options.fetchImpl
+        }).then(
+          (row) => ({ ok: true, row }),
+          () => ({ ok: false })
+        )
+      : Promise.resolve({ ok: true, row: null, skipped: true })
+
+  const [masterResult, billingResult] = await Promise.all([masterPromise, billingPromise])
+
+  if (masterResult.ok) {
+    switchEnabled = masterResult.enabled === true
     switchReadOk = true
-  } catch {
+  } else {
     // 不得把失败当成 OFF。过期缓存 / OFF 快照 / force 刷新：一律 fail-closed。
     // 仅允许「未过期且已知 ON」的同用户缓存继续走付费判断（未付费仍挡）。
     const stale = sessionStore
@@ -312,16 +333,10 @@ export async function loadPaymentGateSnapshot(options = {}) {
     }
   }
 
-  if (isAuthed && accessToken && userId && !fetchFailed) {
-    try {
-      billing = await fetchOwnBillingSnapshot({
-        accessToken,
-        userId,
-        supabaseUrl: options.supabaseUrl,
-        anonKey: options.anonKey,
-        fetchImpl: options.fetchImpl
-      })
-    } catch {
+  if (!billingResult.skipped && !fetchFailed) {
+    if (billingResult.ok && billingResult.row) {
+      billing = billingResult.row
+    } else if (!billingResult.ok) {
       if (switchEnabled) fetchFailed = true
     }
   }

@@ -923,15 +923,13 @@ async function signIn({ email, password }) {
     await recordLogin()
     await saveDayUnlockKey(cryptoKey.value)
     await exportUserKeyToSession()
-    await recordAuthDeviceAndLog(data.user.id, 'login')
-
-    // 旧用户迁移：若无 recovery 密钥则自动生成
-    await migrateRecoveryKeyIfNeeded(data.user.id, password)
-
-    // 邮件确认注册：把 auth.user_metadata 里的协议同意落到业务表
-    await syncUserAgreementFromAuthUser(data.user)
-
-    try { await refreshLocale() } catch { /* 语言失败不挡住登录 */ }
+    // 设备日志 / 恢复密钥迁移 / 协议同步 / 语言：互不阻塞关键路径
+    await Promise.all([
+      recordAuthDeviceAndLog(data.user.id, 'login'),
+      migrateRecoveryKeyIfNeeded(data.user.id, password),
+      syncUserAgreementFromAuthUser(data.user),
+      refreshLocale().catch(() => {})
+    ])
     decryptDiag('signin_done', {
       userIdSuffix: idSuffix(data.user.id),
       decryptOk: decryptCheck.ok,
@@ -1040,8 +1038,13 @@ async function getSession() {
     ensureListener()
     await syncSessionToBg(data.session)
 
-    // 检查是否与最近登录的电脑/浏览器/IP 一致
-    const deviceCheck = await checkDeviceMatch(data.session.user.id)
+    // 设备校验（可能含公网 IP）与本地日界/当日包装读取并行，缩短冷启动串行尾巴
+    const [deviceCheck, dailyStatus, sameDayKeyEarly] = await Promise.all([
+      checkDeviceMatch(data.session.user.id),
+      getDailyLoginStatus(),
+      loadSameDayUnlockKey()
+    ])
+    log('今日登录状态', dailyStatus)
 
     if (!deviceCheck.matched) {
       log('登录设备环境不匹配，强制下线')
@@ -1068,10 +1071,8 @@ async function getSession() {
       return { hasSession: false, hasKey: false, needPassword: true, deviceMismatch: true }
     }
 
-    const dailyStatus = await getDailyLoginStatus()
-    log('今日登录状态', dailyStatus)
-
-    try { await refreshLocale() } catch { /* 读不到账号语言时保持上次成功的界面语言 */ }
+    // 语言刷新与密钥校验可重叠；失败不挡解锁
+    const localePromise = refreshLocale().catch(() => {})
 
     const acceptRestoredKey = async (key, source) => {
       const check = await verifyUnlockKey(key)
@@ -1106,6 +1107,7 @@ async function getSession() {
     // 1) 同页内存仍持有密钥
     if (cryptoKey.value) {
       if (await acceptRestoredKey(cryptoKey.value, 'memory')) {
+        await localePromise
         return { hasSession: true, hasKey: true, needPassword: false, deviceMismatch: false }
       }
       cryptoKey.value = null
@@ -1113,13 +1115,14 @@ async function getSession() {
     }
 
     // 2) 同自然日：session / 当日 local 包装（须能解云端；不恢复环境密文）
-    const sameDayKey = await loadSameDayUnlockKey()
+    const sameDayKey = sameDayKeyEarly
     if (sameDayKey) {
       if (await acceptRestoredKey(sameDayKey, 'same_day')) {
         // 日界标记可能因旧版本缺失，补记但不强依赖
         if (dailyStatus.needPassword) {
           try { await recordLogin() } catch { /* ignore */ }
         }
+        await localePromise
         return { hasSession: true, hasKey: true, needPassword: false, deviceMismatch: false }
       }
       await clearDayUnlockKey()
@@ -1127,6 +1130,7 @@ async function getSession() {
 
     // 3) 无可用当日密钥 → 要求密码；清 session 明文残留与过期日包装
     await scrubLocalBusinessAndMasterKey({ includeSession: true, includeDayUnlock: true })
+    await localePromise
     decryptDiag('session_require_password', {
       userIdSuffix: idSuffix(data.session.user.id),
       dailyNeedPassword: !!dailyStatus.needPassword
@@ -1221,12 +1225,11 @@ async function unlockWithPassword(password) {
     await recordLogin()
     await saveDayUnlockKey(key)
     await exportUserKeyToSession()
-    await recordAuthDeviceAndLog(currentUser.value.id, 'unlock')
-
-    // 旧用户迁移：若无 recovery 密钥则自动生成
-    await migrateRecoveryKeyIfNeeded(currentUser.value.id, password)
-
-    try { await refreshLocale() } catch { /* 语言失败不挡住解锁 */ }
+    await Promise.all([
+      recordAuthDeviceAndLog(currentUser.value.id, 'unlock'),
+      migrateRecoveryKeyIfNeeded(currentUser.value.id, password),
+      refreshLocale().catch(() => {})
+    ])
     decryptDiag('unlock_done', {
       userIdSuffix: idSuffix(userId),
       decryptOk: decryptCheck.ok,
