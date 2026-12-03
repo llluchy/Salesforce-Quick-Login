@@ -99,20 +99,14 @@ export function createPaymentGateMessageHandler(options = {}) {
   return handlePaymentGateMessage
 }
 
-/** 供 toolFloat 合成：明确未登录/未付费才强制隐藏；读门失败不卸栏。 */
-export async function resolveToolFloatVisibleWithPaymentGate(getVisible, assertToolsAllowed) {
+/**
+ * 浮动栏绘制只跟 getVisible（解锁 + 云端/会话偏好）。
+ * 收费门不参与「是否画栏」——避免 need-login 误判导致栏完全不出现；
+ * 点击 Apex/SOQL/对象 仍走 assertPaymentToolsAllowed。
+ */
+export async function resolveToolFloatVisibleWithPaymentGate(getVisible, _assertToolsAllowed) {
   const base = await getVisible()
-  if (!base?.success) return base
-  try {
-    const gate = await assertToolsAllowed()
-    return mergeToolFloatVisibleWithGate(base, gate)
-  } catch (error) {
-    return mergeToolFloatVisibleWithGate(base, {
-      ok: false,
-      decision: 'blocked',
-      reason: error?.message || 'switch_fetch_failed'
-    })
-  }
+  return mergeToolFloatVisibleWithGate(base, { ok: true })
 }
 
 export async function readLocalSession(storage) {

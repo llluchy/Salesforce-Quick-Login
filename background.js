@@ -242,7 +242,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true
   }
 
-  // 浮动栏可见性：合成收费门（明确未登录/未付费才强制隐藏；读门失败不卸栏）
+  // 浮动栏可见性：只看解锁+偏好；收费门不参与绘制（避免 need-login 误卸栏）
   if (request?.action === 'getToolFloatVisible') {
     resolveToolFloatVisibleWithPaymentGate(
       () => handleToolFloatMessage.getVisible(),

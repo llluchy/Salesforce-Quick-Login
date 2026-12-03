@@ -663,8 +663,8 @@ function cropImage(dataUrl, x, y, width, height) {
   let effectiveLocale = DEFAULT_LOCALE;
   /** @type {ShadowRoot | null} */
   let railShadow = null;
-  // 默认隐藏：未拿到 background 明确允许前不注入（避免未登录闪一下）
-  let railVisible = false;
+  /** @type {boolean | null} null=未知（应补挂），true=显示，false=明确隐藏 */
+  let railVisible = null;
   let railQuery = null;
   let railEpoch = 0;
   /** @type {null | { host: HTMLElement, shadow: ShadowRoot, pageHostname: string, apiHostname: string, sobjects: Array, matches: Array, selected: any, recordId: string, describeCache: Map, searchGen: number, _rerunSearch: null | Function }} */
@@ -1634,12 +1634,21 @@ function cropImage(dataUrl, x, y, width, height) {
       removeRail();
       return;
     }
-    if (railVisible === true) ensureRail();
+    // true 或 null（未知）：都确保挂上，避免初值/通道失败导致完全不显示
+    ensureRail();
   }
 
-  /** 通道失败时保持上次可见性，避免整页刷新后栏闪一下被卸掉 */
+  /** 通道失败时：未明确隐藏则倾向显示并补挂 */
   function applySyncResponse(res) {
     if (!res || res.success !== true) {
+      if (railVisible !== false) {
+        railVisible = true;
+        ensureRail();
+      }
+      return;
+    }
+    // 侧栏已广播显示后，短暂 loginRequired/误判不要立刻卸栏；真正登出走 toolFloatVisibility:false
+    if (res.visible !== true && res.loginRequired && railVisible === true) {
       remountRailIfMissing();
       return;
     }
@@ -1655,8 +1664,10 @@ function cropImage(dataUrl, x, y, width, height) {
       applySyncResponse(res);
     }).catch(() => {
       if (epoch !== railEpoch) return;
-      // 传输异常：不改 railVisible，只尝试补挂
-      remountRailIfMissing();
+      if (railVisible !== false) {
+        railVisible = true;
+        ensureRail();
+      }
     }).finally(() => {
       railQuery = null;
     });
@@ -1708,11 +1719,10 @@ function cropImage(dataUrl, x, y, width, height) {
     /* ignore */
   }
 
-  // Lightning SPA / ManageUsers 同页挂载可能摘掉 documentElement 子节点：按缓存偏好立刻补挂
+  // Lightning SPA / ManageUsers 同页挂载可能摘掉 documentElement 子节点：非明确隐藏即补挂
   function remountRailIfMissing() {
-    if (railVisible === true && !document.getElementById(HOST_ID)) {
-      ensureRail();
-    }
+    if (railVisible === false) return;
+    if (!document.getElementById(HOST_ID)) ensureRail();
   }
 
   function watchRailHostPresence() {
@@ -1731,6 +1741,8 @@ function cropImage(dataUrl, x, y, width, height) {
     }
   }
   watchRailHostPresence();
+  // 未知态立刻尝试挂载，避免等首轮 sync/轮询期间完全空白
+  remountRailIfMissing();
 
   resolveEffectiveLocale().then(() => {
     syncRailFromBackground();

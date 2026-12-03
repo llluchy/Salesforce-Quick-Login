@@ -500,7 +500,8 @@ describe('i18n and wiring', () => {
     assert.match(content, /action: 'getToolFloatVisible'/)
     assert.match(content, /syncRailFromBackground\(\)/)
     assert.match(content, /action !== 'toolFloatVisibility'/)
-    assert.match(content, /railVisible = false/)
+    assert.match(content, /railVisible = null/)
+    assert.match(content, /railVisible === false/)
     assert.match(content, /res\.visible === true/)
 
     const pref = readFileSync(resolve(root, 'src/utils/toolFloatPref.js'), 'utf8')
