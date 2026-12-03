@@ -294,46 +294,66 @@ function paymentSessionArea() {
   return null
 }
 
+/** 付费门快照在此窗口内视为可复用，避免 onAuthed / 提醒窗再打一轮 master+billing */
+const PAYMENT_GATE_BOOT_REUSE_MS = 30_000
+
+const {
+  switchEnabled: paymentSwitchEnabled,
+  paymentChoice: paymentGateChoice,
+  showPaymentRequired,
+  lastFetchedAt: paymentGateFetchedAt,
+  refreshPaymentGate
+} = usePaymentGate()
+
 /**
- * 清缓存后读一次开关，再驱动提醒窗。
- * 协议已改到注册页勾选，打开插件不再检查/弹用户协议，只查付费门 + 提醒阶段选择。
+ * 驱动提醒窗。优先复用刚拉过的付费门快照（开关 + choice），避免重复 getSession/billing。
+ * 协议已改到注册页勾选，打开插件不再检查/弹用户协议。
  */
 const refreshPaymentGates = async (_options = {}) => {
   if (!isAuthed.value || !currentUser.value?.id) {
     resetPaymentReminder()
     return
   }
-  const client = getSupabase()
-  const area = paymentSessionArea()
+  const force = _options.force === true
+  const gateAge = Date.now() - (paymentGateFetchedAt.value || 0)
+  const canReuseGate = !force && gateAge >= 0 && gateAge < PAYMENT_GATE_BOOT_REUSE_MS
+
   let switchEnabled = false
-  try {
-    await clearPaymentMasterCache(area)
-    if (!client) throw new Error('no_supabase')
-    switchEnabled = await getPaymentMasterEnabled({
-      io: supabaseAppConfigIo(client),
-      sessionArea: area,
-      force: true
-    }) === true
-  } catch (e) {
-    syncLog.warn('payment gates: switch read failed', e?.message || e)
-    // 读失败：不弹提醒（fail-open）
-    resetPaymentReminder()
-    return
+  if (canReuseGate) {
+    switchEnabled = paymentSwitchEnabled.value === true
+    syncLog.info('payment gates: reuse gate snapshot', { switchEnabled, gateAge })
+  } else {
+    const client = getSupabase()
+    const area = paymentSessionArea()
+    try {
+      await clearPaymentMasterCache(area)
+      if (!client) throw new Error('no_supabase')
+      switchEnabled = await getPaymentMasterEnabled({
+        io: supabaseAppConfigIo(client),
+        sessionArea: area,
+        force: true
+      }) === true
+    } catch (e) {
+      syncLog.warn('payment gates: switch read failed', e?.message || e)
+      // 读失败：不弹提醒（fail-open）
+      resetPaymentReminder()
+      return
+    }
+    syncLog.info('payment gates: switch', { switchEnabled })
   }
-  syncLog.info('payment gates: switch', { switchEnabled })
+
   // 收费阶段：绝不弹提醒窗
   if (switchEnabled) {
     resetPaymentReminder()
     return
   }
-  await refreshPaymentReminder({ switchEnabled: false, force: true })
-}
 
-const {
-  switchEnabled: paymentSwitchEnabled,
-  showPaymentRequired,
-  refreshPaymentGate
-} = usePaymentGate()
+  const reminderOpts = { switchEnabled: false, force: true }
+  if (canReuseGate) {
+    reminderOpts.knownChoice = paymentGateChoice.value ?? null
+  }
+  await refreshPaymentReminder(reminderOpts)
+}
 
 const onVisibilityRefreshGates = () => {
   if (document.visibilityState !== 'visible') return
@@ -1040,21 +1060,22 @@ const loadData = async () => {
   try {
     showBoot(t('boot.connecting'), t('boot.connectingDetail'))
 
-    showBoot(t('boot.loadingEnvs'), t('boot.loadingEnvsDetail'))
-    const envResult = await loadEnvironments({ detailed: true })
+    // 环境与分组互不依赖，并行拉取；门闩读走短 TTL 缓存，避免串行 force ×2
+    const [envResult, groupResult] = await Promise.all([
+      loadEnvironments({ detailed: true }),
+      loadGroups({ detailed: true })
+    ])
     environments.value = envResult.data
+    groups.value = groupResult.data
+
     const envSourceLabel = sourceLabel(envResult.source)
+    const groupSourceLabel = sourceLabel(groupResult.source)
     showBoot(
       t('boot.envsLoaded', { count: envResult.count }),
       envResult.error
         ? t('boot.sourceFail', { source: envSourceLabel, error: envResult.error })
         : t('boot.sourceOk', { source: envSourceLabel })
     )
-
-    showBoot(t('boot.loadingGroups'), t('boot.loadingGroupsDetail'))
-    const groupResult = await loadGroups({ detailed: true })
-    groups.value = groupResult.data
-    const groupSourceLabel = sourceLabel(groupResult.source)
     showBoot(
       t('boot.groupsLoaded', { count: groupResult.count }),
       groupResult.error
@@ -1121,8 +1142,10 @@ const onAuthed = async () => {
   showBoot(t('boot.loginSuccess'), t('boot.syncing'))
 
   // 先读收费门。未付费时 RLS/客户端门会挡 save，迁移必须推迟到解锁后。
+  // 同日免密路径上 onMounted 刚 force 过；复用短 TTL，避免连打 getSession/billing。
   try {
-    await refreshPaymentGate({ force: true })
+    const gateAge = Date.now() - (paymentGateFetchedAt.value || 0)
+    await refreshPaymentGate({ force: gateAge < 0 || gateAge >= PAYMENT_GATE_BOOT_REUSE_MS })
   } catch (e) {
     syncLog.error('刷新收费门失败', e)
   }

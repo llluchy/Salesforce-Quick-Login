@@ -60,8 +60,9 @@ export function usePaymentReminder() {
   }
 
   /**
-   * @param {{ switchEnabled?: boolean, force?: boolean }} [options]
+   * @param {{ switchEnabled?: boolean, force?: boolean, knownChoice?: string|null }} [options]
    * 收费阶段（switchEnabled===true）绝不弹提醒窗：立刻 hide 并返回。
+   * knownChoice：启动路径已从付费门快照拿到 choice 时传入，避免重复读 user_metadata。
    */
   async function refresh(options = {}) {
     // 写入选择过程中不打断；其余并发用世代号，后到的 ON 可盖掉进行中的 OFF
@@ -121,14 +122,18 @@ export function usePaymentReminder() {
         return
       }
 
-      const io = supabasePaymentChoiceIo(client)
       let choice
-      try {
-        choice = await readPaymentChoice(io, currentUser.value.id)
-      } catch (e) {
-        syncLog.warn('payment reminder: payment_choice read failed', e?.message || e)
-        if (!isStale(epoch)) hide()
-        return
+      if (Object.prototype.hasOwnProperty.call(options, 'knownChoice')) {
+        choice = normalizePaymentChoice(options.knownChoice)
+      } else {
+        const io = supabasePaymentChoiceIo(client)
+        try {
+          choice = await readPaymentChoice(io, currentUser.value.id)
+        } catch (e) {
+          syncLog.warn('payment reminder: payment_choice read failed', e?.message || e)
+          if (!isStale(epoch)) hide()
+          return
+        }
       }
       if (isStale(epoch)) return
 

@@ -36,12 +36,14 @@ import {
 import { decryptFailedMessage } from '../utils/decryptToast.js'
 import { canWriteWithKey, verifyCloudKey } from '../utils/cloudKeyGate.js'
 
-async function assertStoragePaymentAllowed({ forWrite = false } = {}) {
+async function assertStoragePaymentAllowed({ forWrite = false, force } = {}) {
   try {
-    // 必须 force：提醒阶段 session 缓存（switch OFF → allow）最长 120s；
-    // 开关拨 ON 后若复用旧快照，RLS 会返回 []，后续 cacheSet([]) 会清掉本机密钥。
+    // 读：默认复用短 TTL 门闩缓存，避免 loadEnvironments + loadGroups 各 force 一次。
+    // 写：默认 force，避免提醒阶段 OFF 缓存过期前误写。
+    // App 侧栏 visibility / onAuthed 仍会 force 刷新总开关。
+    const shouldForce = force === true || (forWrite && force !== false)
     const snapshot = await loadPaymentGateSnapshot({
-      force: true,
+      force: shouldForce,
       skipSideEffects: true
     })
     const gate = allowStorageAccess(snapshot, { forWrite })
