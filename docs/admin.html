@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <title>管理控制台 - Salesforce Quick Login</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: linear-gradient(135deg, #0a0e14 0%, #131820 100%);
+      color: #e8eaf0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 40px 20px;
+    }
+    .card {
+      background: #1a1f2b;
+      border: 1px solid #2a3040;
+      border-radius: 16px;
+      padding: 40px 32px;
+      max-width: 480px;
+      width: 100%;
+    }
+    .logo {
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      color: #0176D3;
+      letter-spacing: 1px;
+      text-align: center;
+      margin-bottom: 8px;
+    }
+    h1 {
+      font-size: 22px;
+      font-weight: 700;
+      text-align: center;
+      margin-bottom: 8px;
+    }
+    .desc {
+      color: #8b95a5;
+      font-size: 13px;
+      text-align: center;
+      line-height: 1.6;
+      margin-bottom: 28px;
+    }
+    .form-group { margin-bottom: 16px; }
+    label {
+      display: block;
+      font-size: 13px;
+      color: #8b95a5;
+      margin-bottom: 6px;
+    }
+    input[type="email"],
+    input[type="password"] {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid #2a3040;
+      background: #0d1117;
+      color: #e8eaf0;
+      font-size: 14px;
+      outline: none;
+    }
+    input:focus { border-color: #0176D3; }
+    button {
+      width: 100%;
+      padding: 12px 16px;
+      border: none;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      background: #0176D3;
+      color: #fff;
+      margin-top: 8px;
+    }
+    .btn-primary:hover:not(:disabled) { background: #0b5cab; }
+    .btn-danger {
+      background: #c62828;
+      color: #fff;
+    }
+    .btn-danger:hover:not(:disabled) { background: #b71c1c; }
+    .btn-safe {
+      background: #2e7d32;
+      color: #fff;
+    }
+    .btn-safe:hover:not(:disabled) { background: #1b5e20; }
+    .btn-ghost {
+      background: #222836;
+      color: #e8eaf0;
+      border: 1px solid #2a3040;
+      margin-top: 12px;
+    }
+    .btn-ghost:hover:not(:disabled) { background: #2a3040; }
+    .msg {
+      margin-top: 14px;
+      font-size: 13px;
+      line-height: 1.5;
+      min-height: 1.2em;
+      text-align: center;
+    }
+    .msg.error { color: #ef9a9a; }
+    .msg.ok { color: #a5d6a7; }
+    .msg.info { color: #8b95a5; }
+    .hidden { display: none !important; }
+    .status-box {
+      background: #0d1117;
+      border: 1px solid #2a3040;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 20px;
+    }
+    .status-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      margin-bottom: 8px;
+    }
+    .status-row:last-child { margin-bottom: 0; }
+    .status-label { color: #8b95a5; }
+    .status-value { color: #e8eaf0; font-weight: 600; text-align: right; word-break: break-all; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .badge-off {
+      background: rgba(46, 125, 50, 0.2);
+      color: #81c784;
+    }
+    .badge-on {
+      background: rgba(198, 40, 40, 0.25);
+      color: #ef9a9a;
+    }
+    .hint {
+      font-size: 12px;
+      color: #5a6575;
+      line-height: 1.6;
+      margin: 12px 0 16px;
+    }
+    .user-line {
+      font-size: 12px;
+      color: #8b95a5;
+      text-align: center;
+      margin-bottom: 16px;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">SFQL ADMIN</div>
+    <h1>管理控制台</h1>
+    <p class="desc">仅所有者 / 白名单管理员可登录。不公开入口。</p>
+
+    <div id="loginView">
+      <div class="form-group">
+        <label for="email">账号邮箱</label>
+        <input id="email" type="email" autocomplete="username" placeholder="admin@example.com">
+      </div>
+      <div class="form-group">
+        <label for="password">密码</label>
+        <input id="password" type="password" autocomplete="current-password">
+      </div>
+      <button id="loginBtn" class="btn-primary" type="button">登录</button>
+      <div id="loginMsg" class="msg info"></div>
+    </div>
+
+    <div id="panelView" class="hidden">
+      <div id="userLine" class="user-line"></div>
+      <div class="status-box">
+        <div class="status-row">
+          <span class="status-label">付费总开关</span>
+          <span id="masterBadge" class="badge badge-off">提醒阶段</span>
+        </div>
+        <div class="status-row">
+          <span class="status-label">enabled</span>
+          <span id="masterEnabled" class="status-value">—</span>
+        </div>
+        <div class="status-row">
+          <span class="status-label">updated_at</span>
+          <span id="masterUpdatedAt" class="status-value">—</span>
+        </div>
+        <div class="status-row">
+          <span class="status-label">updated_by</span>
+          <span id="masterUpdatedBy" class="status-value">—</span>
+        </div>
+      </div>
+      <p class="hint">
+        关 = 提醒阶段（不挡功能）；开 = 收费阶段（须登录且已付费才可用工具）。拨开会触发停用清理与宽限期逻辑，请确认后再操作。
+      </p>
+      <button id="toggleBtn" class="btn-safe" type="button">切换总开关</button>
+      <button id="refreshBtn" class="btn-ghost" type="button">刷新状态</button>
+      <button id="logoutBtn" class="btn-ghost" type="button">退出登录</button>
+      <div id="panelMsg" class="msg info"></div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <script>
+    const SUPABASE_URL = 'https://ulcqqmhykqxdpcoveidf.supabase.co'
+    const SUPABASE_ANON_KEY = 'sb_publishable_b0Xs0scWJ24ZfSye2YV7JA_T-EPwjIF'
+    const ADMIN_FN = SUPABASE_URL + '/functions/v1/admin-console'
+
+    const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        storageKey: 'sfql-admin-auth',
+      },
+    })
+
+    const loginView = document.getElementById('loginView')
+    const panelView = document.getElementById('panelView')
+    const loginMsg = document.getElementById('loginMsg')
+    const panelMsg = document.getElementById('panelMsg')
+    const userLine = document.getElementById('userLine')
+    const masterBadge = document.getElementById('masterBadge')
+    const masterEnabled = document.getElementById('masterEnabled')
+    const masterUpdatedAt = document.getElementById('masterUpdatedAt')
+    const masterUpdatedBy = document.getElementById('masterUpdatedBy')
+    const toggleBtn = document.getElementById('toggleBtn')
+    const refreshBtn = document.getElementById('refreshBtn')
+    const logoutBtn = document.getElementById('logoutBtn')
+    const loginBtn = document.getElementById('loginBtn')
+    const emailInput = document.getElementById('email')
+    const passwordInput = document.getElementById('password')
+
+    let currentEnabled = false
+
+    function setMsg(el, text, kind) {
+      el.textContent = text || ''
+      el.className = 'msg ' + (kind || 'info')
+    }
+
+    function showLogin() {
+      loginView.classList.remove('hidden')
+      panelView.classList.add('hidden')
+    }
+
+    function showPanel(email) {
+      loginView.classList.add('hidden')
+      panelView.classList.remove('hidden')
+      userLine.textContent = email ? ('已登录：' + email) : '已登录'
+    }
+
+    function renderMaster(data) {
+      currentEnabled = data.enabled === true
+      masterEnabled.textContent = String(currentEnabled)
+      masterUpdatedAt.textContent = data.updated_at || '—'
+      masterUpdatedBy.textContent = data.updated_by || '—'
+      if (currentEnabled) {
+        masterBadge.textContent = '收费阶段'
+        masterBadge.className = 'badge badge-on'
+        toggleBtn.textContent = '关闭总开关（回到提醒阶段）'
+        toggleBtn.className = 'btn-safe'
+      } else {
+        masterBadge.textContent = '提醒阶段'
+        masterBadge.className = 'badge badge-off'
+        toggleBtn.textContent = '打开总开关（进入收费阶段）'
+        toggleBtn.className = 'btn-danger'
+      }
+    }
+
+    async function getAccessToken() {
+      const { data, error } = await supabaseClient.auth.getSession()
+      if (error) throw error
+      const token = data?.session?.access_token
+      if (!token) throw new Error('no_session')
+      return token
+    }
+
+    async function callAdmin(action, payload) {
+      const token = await getAccessToken()
+      const res = await fetch(ADMIN_FN, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          apikey: SUPABASE_ANON_KEY,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(Object.assign({ action: action }, payload || {})),
+      })
+      let body = null
+      try {
+        body = await res.json()
+      } catch (_) {
+        body = null
+      }
+      if (!res.ok) {
+        const code = body && body.error ? body.error : ('HTTP ' + res.status)
+        const err = new Error(code)
+        err.status = res.status
+        err.code = code
+        throw err
+      }
+      return body
+    }
+
+    function explainError(err) {
+      const code = err && (err.code || err.message)
+      if (code === 'forbidden') return '此账号不是管理员'
+      if (code === 'unauthorized' || code === 'no_session') return '登录已失效，请重新登录'
+      if (code === 'server_misconfigured') return '服务端未配置管理员白名单或密钥'
+      if (code === 'update_failed' || code === 'read_failed') return '读写总开关失败'
+      if (typeof code === 'string' && code.indexOf('Invalid login') >= 0) return '邮箱或密码错误'
+      return code || '操作失败'
+    }
+
+    async function loadMaster() {
+      setMsg(panelMsg, '读取中…', 'info')
+      const data = await callAdmin('get_payment_master')
+      if (data.error) throw new Error(data.error)
+      renderMaster(data)
+      setMsg(panelMsg, '已刷新', 'ok')
+    }
+
+    async function bootstrap() {
+      const { data } = await supabaseClient.auth.getSession()
+      if (!data?.session) {
+        showLogin()
+        return
+      }
+      showPanel(data.session.user?.email || '')
+      try {
+        await callAdmin('whoami')
+        await loadMaster()
+      } catch (err) {
+        await supabaseClient.auth.signOut()
+        showLogin()
+        setMsg(loginMsg, explainError(err), 'error')
+      }
+    }
+
+    loginBtn.addEventListener('click', async function () {
+      loginBtn.disabled = true
+      setMsg(loginMsg, '登录中…', 'info')
+      try {
+        const email = (emailInput.value || '').trim()
+        const password = passwordInput.value || ''
+        if (!email || !password) {
+          setMsg(loginMsg, '请填写邮箱和密码', 'error')
+          return
+        }
+        const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password })
+        if (error) throw error
+        showPanel(data.user?.email || email)
+        passwordInput.value = ''
+        await callAdmin('whoami')
+        await loadMaster()
+        setMsg(loginMsg, '', 'info')
+      } catch (err) {
+        showLogin()
+        setMsg(loginMsg, explainError(err), 'error')
+      } finally {
+        loginBtn.disabled = false
+      }
+    })
+
+    passwordInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') loginBtn.click()
+    })
+
+    refreshBtn.addEventListener('click', async function () {
+      refreshBtn.disabled = true
+      try {
+        await loadMaster()
+      } catch (err) {
+        setMsg(panelMsg, explainError(err), 'error')
+      } finally {
+        refreshBtn.disabled = false
+      }
+    })
+
+    toggleBtn.addEventListener('click', async function () {
+      const next = !currentEnabled
+      const warn = next
+        ? '确认打开付费总开关？将进入收费阶段：未登录/未付费用户将被挡；停用账号可能被清云端数据。'
+        : '确认关闭付费总开关？将回到提醒阶段。'
+      if (!window.confirm(warn)) return
+
+      toggleBtn.disabled = true
+      setMsg(panelMsg, '写入中…', 'info')
+      try {
+        const data = await callAdmin('set_payment_master', { enabled: next })
+        renderMaster(data)
+        setMsg(panelMsg, next ? '已进入收费阶段' : '已回到提醒阶段', 'ok')
+      } catch (err) {
+        setMsg(panelMsg, explainError(err), 'error')
+      } finally {
+        toggleBtn.disabled = false
+      }
+    })
+
+    logoutBtn.addEventListener('click', async function () {
+      await supabaseClient.auth.signOut()
+      showLogin()
+      setMsg(loginMsg, '已退出', 'info')
+      setMsg(panelMsg, '', 'info')
+    })
+
+    bootstrap()
+  </script>
+</body>
+</html>

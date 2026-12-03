@@ -7,3 +7,6 @@ verify_jwt = false
 
 [functions.create-checkout]
 verify_jwt = true
+
+[functions.admin-console]
+verify_jwt = true
