@@ -1637,18 +1637,26 @@ function cropImage(dataUrl, x, y, width, height) {
     if (railVisible === true) ensureRail();
   }
 
+  /** 通道失败时保持上次可见性，避免整页刷新后栏闪一下被卸掉 */
+  function applySyncResponse(res) {
+    if (!res || res.success !== true) {
+      remountRailIfMissing();
+      return;
+    }
+    railVisible = res.visible === true;
+    applyRailVisibility();
+  }
+
   function syncRailFromBackground() {
     if (railQuery) return railQuery;
     const epoch = ++railEpoch;
     railQuery = sendMsg({ action: 'getToolFloatVisible' }).then((res) => {
       if (epoch !== railEpoch) return;
-      // 失败或未登录：一律隐藏（fail-closed）
-      railVisible = !!(res && res.success === true && res.visible === true);
-      applyRailVisibility();
+      applySyncResponse(res);
     }).catch(() => {
       if (epoch !== railEpoch) return;
-      railVisible = false;
-      applyRailVisibility();
+      // 传输异常：不改 railVisible，只尝试补挂
+      remountRailIfMissing();
     }).finally(() => {
       railQuery = null;
     });
@@ -1700,16 +1708,34 @@ function cropImage(dataUrl, x, y, width, height) {
     /* ignore */
   }
 
+  // Lightning SPA / ManageUsers 同页挂载可能摘掉 documentElement 子节点：按缓存偏好立刻补挂
+  function remountRailIfMissing() {
+    if (railVisible === true && !document.getElementById(HOST_ID)) {
+      ensureRail();
+    }
+  }
+
+  function watchRailHostPresence() {
+    try {
+      const obs = new MutationObserver(() => {
+        remountRailIfMissing();
+      });
+      const start = () => {
+        if (!document.documentElement) return;
+        obs.observe(document.documentElement, { childList: true });
+      };
+      if (document.documentElement) start();
+      else document.addEventListener('DOMContentLoaded', start, { once: true });
+    } catch {
+      /* ignore */
+    }
+  }
+  watchRailHostPresence();
+
   resolveEffectiveLocale().then(() => {
     syncRailFromBackground();
   });
 
-  // Lightning SPA 可能重建 DOM：先按已缓存偏好补挂宿主，再向 background 重问可见性
-  const remountRailIfMissing = () => {
-    if (railVisible === true && !document.getElementById(HOST_ID)) {
-      ensureRail();
-    }
-  };
   const recheck = () => {
     try {
       remountRailIfMissing();

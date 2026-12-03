@@ -11,7 +11,10 @@ import {
 import { handleApexLogMessage, initApexLogBackground } from './src/tools/apex-log/apexLogBackground.js'
 import { createToolFloatMessageHandler } from './src/utils/toolFloatController.js'
 import { createLocaleMessageHandler } from './src/utils/localeController.js'
-import { createPaymentGateMessageHandler } from './src/utils/paymentGateController.js'
+import {
+  createPaymentGateMessageHandler,
+  resolveToolFloatVisibleWithPaymentGate
+} from './src/utils/paymentGateController.js'
 
 const handlePaymentGateMessage = createPaymentGateMessageHandler()
 const handleToolFloatMessage = createToolFloatMessageHandler()
@@ -239,35 +242,13 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true
   }
 
-  // 浮动栏可见性：合成收费门（未登录/未付费时强制隐藏）
+  // 浮动栏可见性：合成收费门（明确未登录/未付费才强制隐藏；读门失败不卸栏）
   if (request?.action === 'getToolFloatVisible') {
-    handleToolFloatMessage.getVisible()
-      .then(async (result) => {
-        if (result?.success) {
-          try {
-            const gate = await handlePaymentGateMessage.assertToolsAllowed()
-            if (!gate.ok) {
-              sendResponse({
-                ...result,
-                visible: false,
-                paymentBlocked: true,
-                paymentReason: gate.reason
-              })
-              return
-            }
-          } catch {
-            // 读门失败：工具表面 fail-closed，强制隐藏浮动栏
-            sendResponse({
-              ...result,
-              visible: false,
-              paymentBlocked: true,
-              paymentReason: 'switch_fetch_failed'
-            })
-            return
-          }
-        }
-        sendResponse(result)
-      })
+    resolveToolFloatVisibleWithPaymentGate(
+      () => handleToolFloatMessage.getVisible(),
+      () => handlePaymentGateMessage.assertToolsAllowed()
+    )
+      .then((result) => sendResponse(result))
       .catch((error) =>
         sendResponse({ success: false, error: error?.message || String(error) })
       )

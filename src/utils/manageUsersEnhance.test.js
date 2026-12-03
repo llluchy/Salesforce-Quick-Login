@@ -11,6 +11,7 @@ import {
   isManageUsersFilterMessage,
   isExtensionOverlayHost,
   collectFilterableRows,
+  shouldFilterDocumentInFrame,
   MANAGE_USERS_ROW_FLAG,
   MANAGE_USERS_HOST_ID,
   TOOL_FLOAT_RAIL_HOST_ID
@@ -124,6 +125,13 @@ describe('isFilterableTableRow', () => {
       }),
       false
     )
+  })
+})
+
+describe('shouldFilterDocumentInFrame', () => {
+  it('skips top Lightning shell and allows child frames', () => {
+    assert.equal(shouldFilterDocumentInFrame(true), false)
+    assert.equal(shouldFilterDocumentInFrame(false), true)
   })
 })
 

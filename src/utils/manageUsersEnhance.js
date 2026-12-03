@@ -28,6 +28,14 @@ export function isExtensionOverlayHost(node) {
   return false
 }
 
+/**
+ * 是否在本帧对 document 做行筛选。
+ * 顶层 Lightning 壳禁止筛选，以免 SPA 重建摘掉通用浮动栏。
+ */
+export function shouldFilterDocumentInFrame(isTopFrame) {
+  return isTopFrame !== true
+}
+
 /** Lightning Setup：/lightning/setup/ManageUsers 及其子路径 */
 export function isManageUsersPath(pathname) {
   if (!pathname || typeof pathname !== 'string') return false

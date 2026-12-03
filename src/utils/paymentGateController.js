@@ -5,6 +5,7 @@
 import { STORAGE_KEY_SESSION } from './constants.js'
 import { loadPaymentGateSnapshot } from './paymentGateApi.js'
 import { planPaymentToolGate, resolvePaymentAccess } from './paymentAccess.js'
+import { mergeToolFloatVisibleWithGate } from './toolFloatRailSync.js'
 
 export const PAYMENT_GATE_ACTIONS = new Set([
   'getPaymentAccess',
@@ -98,20 +99,20 @@ export function createPaymentGateMessageHandler(options = {}) {
   return handlePaymentGateMessage
 }
 
-/** 供 toolFloat 合成：收费阶段未授权时强制隐藏浮动栏。 */
+/** 供 toolFloat 合成：明确未登录/未付费才强制隐藏；读门失败不卸栏。 */
 export async function resolveToolFloatVisibleWithPaymentGate(getVisible, assertToolsAllowed) {
   const base = await getVisible()
   if (!base?.success) return base
   try {
     const gate = await assertToolsAllowed()
-    if (!gate.ok) {
-      return { ...base, visible: false, paymentBlocked: true, paymentReason: gate.reason }
-    }
-  } catch {
-    // 读门失败：工具表面 fail-closed，隐藏浮动栏
-    return { ...base, visible: false, paymentBlocked: true, paymentReason: 'switch_fetch_failed' }
+    return mergeToolFloatVisibleWithGate(base, gate)
+  } catch (error) {
+    return mergeToolFloatVisibleWithGate(base, {
+      ok: false,
+      decision: 'blocked',
+      reason: error?.message || 'switch_fetch_failed'
+    })
   }
-  return base
 }
 
 export async function readLocalSession(storage) {

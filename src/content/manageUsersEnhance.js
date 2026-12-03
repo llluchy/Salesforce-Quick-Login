@@ -13,7 +13,8 @@ import {
   isManageUsersFilterMessage,
   isManageUsersFilterResultMessage,
   isManageUsersPath,
-  isSalesforceHost
+  isSalesforceHost,
+  shouldFilterDocumentInFrame
 } from '../utils/manageUsersEnhance.js'
 
 ;(function manageUsersEnhance() {
@@ -71,7 +72,9 @@ import {
    * 只向子帧广播；子帧 content script 负责本地筛选。
    */
   function applyFilterInThisFrame(query) {
-    if (isTop) return { matched: 0, hidden: 0, total: 0 }
+    if (!shouldFilterDocumentInFrame(isTop)) {
+      return { matched: 0, hidden: 0, total: 0 }
+    }
     return applyLocalFilter(query)
   }
 
