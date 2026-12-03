@@ -1442,11 +1442,11 @@ onBeforeUnmount(() => {
   padding: 10px;
 }
 
-/* 启动 / 数据同步遮罩 */
+/* 启动 / 数据同步遮罩：不透明白底整页遮挡，避免解锁/付费检查时底层页面闪一下 */
 .boot-overlay {
-  position: absolute;
+  position: fixed;
   top: 0; left: 0; right: 0; bottom: 0;
-  background: rgba(238, 245, 252, 0.92);
+  background: #ffffff;
   z-index: 20000;
   display: flex;
   align-items: center;
