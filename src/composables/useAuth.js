@@ -10,13 +10,20 @@
 
 import { ref, readonly } from 'vue'
 import { getSupabase } from './useSupabase'
-import { deriveKey, generateSalt, bytesToBase64, exportKeyToJwk } from '../utils/crypto'
+import { deriveKey, generateSalt, bytesToBase64, exportKeyToJwk, importKeyFromJwk } from '../utils/crypto'
 import {
   collectLoginDeviceInfo,
   formatLoginDeviceSummary,
   isSameLoginDevice
 } from '../utils/loginDeviceInfo'
 import { SESSION_KEY_LOGGED_IN, STORAGE_KEY_SESSION } from '../utils/constants'
+import {
+  DAY_UNLOCK_STORAGE_KEY,
+  SESSION_KEY_UNLOCK_DAY,
+  isDayUnlockPackValid,
+  isSameUnlockDay,
+  localCalendarDate
+} from '../utils/dayUnlockKey.js'
 import {
   CRYPTO_KEY_STORAGE_KEY,
   SESSION_ACCOUNT_SECRET_KEYS,
@@ -123,13 +130,13 @@ function getStorage() {
 }
 
 /**
- * 读取每日解锁计数（自动处理跨天重置）
+ * 读取每日解锁计数（自动处理跨天重置；按本地自然日）
  * @returns {Promise<{count: number, date: string, needPassword: boolean}>}
  */
 async function getUnlockStatus() {
   const s = getStorage()
   const r = await s.get([UNLOCK_COUNT_KEY, UNLOCK_DATE_KEY])
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localCalendarDate()
   const lastDate = r[UNLOCK_DATE_KEY] || null
   const lastCount = typeof r[UNLOCK_COUNT_KEY] === 'number' ? r[UNLOCK_COUNT_KEY] : 0
 
@@ -169,13 +176,17 @@ async function clearUnlockRecord() {
   const s = getStorage()
   await s.set({
     [UNLOCK_COUNT_KEY]: 0,
-    [UNLOCK_DATE_KEY]: ''
+    [UNLOCK_DATE_KEY]: '',
+    [LAST_LOGIN_DATE_KEY]: '',
+    [LOGIN_COUNT_KEY]: 0
   })
+  await clearDayUnlockKey()
 }
 
 /**
- * 付费制：禁止把主密钥 JWK 落到 chrome.storage.local。
+ * 付费制：禁止把无限期主密钥 JWK 落到 chrome.storage.local。
  * 历史残留一律清掉，避免「本地错钥 → 写回云端」。
+ * 当日解锁包装走 DAY_UNLOCK_STORAGE_KEY，不走本键。
  */
 async function clearCryptoKey() {
   const s = getStorage()
@@ -187,7 +198,85 @@ async function clearCryptoKey() {
 }
 
 /**
- * 导出当前 userKey 到 chrome.storage.session（供 passkeyUI 使用）
+ * 写入仅当日有效的派生密钥包装（不落环境密文）。
+ * 供同日再次打开插件免密；跨本地自然日失效。
+ */
+async function saveDayUnlockKey(key) {
+  if (!key) return
+  try {
+    const jwk = await exportKeyToJwk(key)
+    const s = getStorage()
+    await s.set({
+      [DAY_UNLOCK_STORAGE_KEY]: {
+        date: localCalendarDate(),
+        jwk
+      }
+    })
+  } catch (e) {
+    logError('保存当日解锁包装失败', e)
+  }
+}
+
+async function clearDayUnlockKey() {
+  const s = getStorage()
+  if (typeof s.remove === 'function') {
+    await s.remove(DAY_UNLOCK_STORAGE_KEY)
+    return
+  }
+  await s.set({ [DAY_UNLOCK_STORAGE_KEY]: null })
+}
+
+/**
+ * 从 session（优先）或 local 当日包装恢复密钥；跨日或无效则清掉并返回 null。
+ * @returns {Promise<CryptoKey|null>}
+ */
+async function loadSameDayUnlockKey() {
+  const today = localCalendarDate()
+
+  // 1) chrome.storage.session：面板关闭后仍在，浏览器进程结束才清
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.session) {
+      const sess = await chrome.storage.session.get([
+        SESSION_KEY_USER_KEY_JWK,
+        SESSION_KEY_UNLOCK_DAY
+      ])
+      const day = sess?.[SESSION_KEY_UNLOCK_DAY]
+      const jwk = sess?.[SESSION_KEY_USER_KEY_JWK]
+      if (jwk && isSameUnlockDay(day, today)) {
+        return await importKeyFromJwk(jwk)
+      }
+      if (day && !isSameUnlockDay(day, today)) {
+        await chrome.storage.session.remove([
+          SESSION_KEY_USER_KEY_JWK,
+          SESSION_KEY_UNLOCK_DAY,
+          SESSION_KEY_LOGGED_IN
+        ])
+      }
+    }
+  } catch (e) {
+    logError('读取 session 当日密钥失败', e)
+  }
+
+  // 2) 仅当日有效的 local 包装（覆盖「关浏览器后再开」同日场景）
+  try {
+    const s = getStorage()
+    const r = await s.get([DAY_UNLOCK_STORAGE_KEY])
+    const pack = r?.[DAY_UNLOCK_STORAGE_KEY]
+    if (isDayUnlockPackValid(pack, today)) {
+      return await importKeyFromJwk(pack.jwk)
+    }
+    if (pack) {
+      await clearDayUnlockKey()
+    }
+  } catch (e) {
+    logError('读取当日解锁包装失败', e)
+  }
+
+  return null
+}
+
+/**
+ * 导出当前 userKey 到 chrome.storage.session（供工具页 / 同日免密）
  * Side Panel 关闭后 session 仍然存在（内存存储，浏览器关闭才清除）
  */
 async function exportUserKeyToSession() {
@@ -199,11 +288,10 @@ async function exportUserKeyToSession() {
     if (typeof chrome !== 'undefined' && chrome.storage?.session) {
       const payload = {
         [SESSION_KEY_USER_KEY_JWK]: jwk,
+        [SESSION_KEY_UNLOCK_DAY]: localCalendarDate(),
         [SESSION_KEY_LOGGED_IN]: true
       }
       await chrome.storage.session.set(payload)
-      // 验证一下是否存储成功
-      const verify = await chrome.storage.session.get([SESSION_KEY_LOGGED_IN, SESSION_KEY_USER_KEY_JWK])
     }
   } catch (e) {
     logError('导出 userKey 到 session 失败', e)
@@ -363,13 +451,13 @@ async function checkDeviceMatch(userId) {
 }
 
 /**
- * 获取今日登录状态
+ * 获取今日登录/解锁状态（本地自然日）
  * @returns {Promise<{needPassword: boolean, count: number}>}
  */
 async function getDailyLoginStatus() {
   const s = getStorage()
   const r = await s.get([LAST_LOGIN_DATE_KEY, LOGIN_COUNT_KEY])
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localCalendarDate()
   const lastDate = r[LAST_LOGIN_DATE_KEY] || ''
   const count = typeof r[LOGIN_COUNT_KEY] === 'number' ? r[LOGIN_COUNT_KEY] : 0
 
@@ -380,15 +468,18 @@ async function getDailyLoginStatus() {
 }
 
 /**
- * 记录登录（count + 1）
+ * 记录登录/解锁（count + 1），并同步解锁日界标记
  */
 async function recordLogin() {
   const s = getStorage()
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localCalendarDate()
   const status = await getDailyLoginStatus()
+  const nextCount = status.count + 1
   await s.set({
     [LAST_LOGIN_DATE_KEY]: today,
-    [LOGIN_COUNT_KEY]: status.count + 1
+    [LOGIN_COUNT_KEY]: nextCount,
+    [UNLOCK_DATE_KEY]: today,
+    [UNLOCK_COUNT_KEY]: nextCount
   })
 }
 
@@ -698,6 +789,7 @@ async function signUp({ email, password, agreementAcceptedAt }) {
       await scrubLocalBusinessAndMasterKey()
       await clearCryptoKey()
       await recordLogin()
+      await saveDayUnlockKey(cryptoKey.value)
       await exportUserKeyToSession()
 
       // 即时登录：先落 user_secrets（shown=false），确认保存后由 welcome 写成 true
@@ -829,6 +921,7 @@ async function signIn({ email, password }) {
     await scrubLocalBusinessAndMasterKey()
     await clearCryptoKey()
     await recordLogin()
+    await saveDayUnlockKey(cryptoKey.value)
     await exportUserKeyToSession()
     await recordAuthDeviceAndLog(data.user.id, 'login')
 
@@ -912,11 +1005,12 @@ async function signOut() {
 }
 
 /**
- * 启动时恢复 Auth session；主密钥禁止从 local/session JWK 静默恢复。
+ * 启动时恢复 Auth session。
  * 1. 读 Supabase session
  * 2. 用 last_login_device/browser/ip 检查是否同设备环境
- * 3. 清掉 durable 本地业务镜像 / 主密钥 / 未解锁 session 残留
- * 4. 仅当本页内存已有 cryptoKey 且能解云端时才免密进主页（同页未卸载）
+ * 3. 清掉 durable 环境密文镜像 / 旧版无限期主密钥
+ * 4. 同日免密：内存密钥 → session 当日 JWK → 仅当日有效的 local 包装（均须能解云端）
+ * 不恢复环境密文本地缓存；跨本地自然日清除当日包装并要求再输一次密码。
  * @returns {Promise<{hasSession: boolean, hasKey: boolean, needPassword: boolean, deviceMismatch: boolean}>}
  */
 async function getSession() {
@@ -934,7 +1028,7 @@ async function getSession() {
 
     if (!data?.session?.user) {
       log('无持久 session')
-      await scrubLocalBusinessAndMasterKey()
+      await scrubLocalBusinessAndMasterKey({ includeDayUnlock: true })
       return { hasSession: false, hasKey: false, needPassword: true, deviceMismatch: false }
     }
 
@@ -979,29 +1073,65 @@ async function getSession() {
 
     try { await refreshLocale() } catch { /* 读不到账号语言时保持上次成功的界面语言 */ }
 
-    // 同页内存仍持有密钥：再抽检云端；否则一律要求密码派生（禁止 local/session JWK 兜底）
-    if (cryptoKey.value) {
-      const check = await verifyUnlockKey(cryptoKey.value)
-      if (canUnlockWithKey(check)) {
-        isAuthed.value = true
-        await scrubLocalBusinessAndMasterKey({ includeSession: false })
-        await exportUserKeyToSession()
-        decryptDiag('session_memory_key_ok', {
+    const acceptRestoredKey = async (key, source) => {
+      const check = await verifyUnlockKey(key)
+      if (!canUnlockWithKey(check)) {
+        decryptDiag('session_day_key_rejected', {
           userIdSuffix: idSuffix(data.session.user.id),
+          source,
           verifyReason: check.reason || null
         })
+        return false
+      }
+      try {
+        _saltBytes = await fetchUserSalt(data.session.user.id)
+      } catch (e) {
+        logError('恢复 salt 失败', e)
+      }
+      cryptoKey.value = key
+      isAuthed.value = true
+      // 清环境密文 durable 镜像与旧无限期主密钥；保留当日包装与 session 钥
+      await scrubLocalBusinessAndMasterKey({ includeSession: false })
+      await clearCryptoKey()
+      await saveDayUnlockKey(key)
+      await exportUserKeyToSession()
+      decryptDiag('session_day_key_ok', {
+        userIdSuffix: idSuffix(data.session.user.id),
+        source,
+        verifyReason: check.reason || null
+      })
+      return true
+    }
+
+    // 1) 同页内存仍持有密钥
+    if (cryptoKey.value) {
+      if (await acceptRestoredKey(cryptoKey.value, 'memory')) {
         return { hasSession: true, hasKey: true, needPassword: false, deviceMismatch: false }
       }
       cryptoKey.value = null
       isAuthed.value = false
     }
 
-    await scrubLocalBusinessAndMasterKey({ includeSession: true })
+    // 2) 同自然日：session / 当日 local 包装（须能解云端；不恢复环境密文）
+    const sameDayKey = await loadSameDayUnlockKey()
+    if (sameDayKey) {
+      if (await acceptRestoredKey(sameDayKey, 'same_day')) {
+        // 日界标记可能因旧版本缺失，补记但不强依赖
+        if (dailyStatus.needPassword) {
+          try { await recordLogin() } catch { /* ignore */ }
+        }
+        return { hasSession: true, hasKey: true, needPassword: false, deviceMismatch: false }
+      }
+      await clearDayUnlockKey()
+    }
+
+    // 3) 无可用当日密钥 → 要求密码；清 session 明文残留与过期日包装
+    await scrubLocalBusinessAndMasterKey({ includeSession: true, includeDayUnlock: true })
     decryptDiag('session_require_password', {
       userIdSuffix: idSuffix(data.session.user.id),
       dailyNeedPassword: !!dailyStatus.needPassword
     })
-    log('有 Auth session，但主密钥须密码派生（无本地/session 兜底）')
+    log('有 Auth session，但须密码派生主密钥（无有效当日包装）')
     return { hasSession: true, hasKey: false, needPassword: true, deviceMismatch: false }
 
   } catch (e) {
@@ -1089,6 +1219,7 @@ async function unlockWithPassword(password) {
     await scrubLocalBusinessAndMasterKey()
     await clearCryptoKey()
     await recordLogin()
+    await saveDayUnlockKey(key)
     await exportUserKeyToSession()
     await recordAuthDeviceAndLog(currentUser.value.id, 'unlock')
 
@@ -1250,6 +1381,7 @@ async function changePassword({ oldPassword, newPassword }) {
 
     cryptoKey.value = newKey
     await clearCryptoKey()
+    await saveDayUnlockKey(newKey)
     await exportUserKeyToSession()
 
     try {
@@ -1361,6 +1493,7 @@ async function reencryptAll(password) {
 
     cryptoKey.value = key
     await clearCryptoKey()
+    await saveDayUnlockKey(key)
     await exportUserKeyToSession()
     log('全量重加密完成')
     return { success: true }

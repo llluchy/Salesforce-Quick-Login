@@ -1240,9 +1240,8 @@ onMounted(async () => {
   // 检查 Supabase 登录态
   // 流程：
   //   1. getSession 恢复 currentUser（如有持久 session）
-  //   2. 检查今日解锁计数器
-  //   3. 若今日已解锁且 session 有效 → 自动进入主页（但需要密码才能解密数据）
-  //   4. 否则 → AuthScreen 显示要求输入密码
+  //   2. 同自然日若有当日解锁包装且能解云端 → 免密进主页
+  //   3. 否则 → AuthScreen 要求输入密码（每日至少一次）
   try {
     await getSession()
     // 未登录也要读总开关（anon），以便 Auth / 浮动栏按收费门行为
@@ -1260,21 +1259,11 @@ onMounted(async () => {
     })
 
     if (isAuthed.value) {
-      // 已自动恢复登录：遮罩交给 onAuthed（watch）关闭
+      // 已自动恢复登录（含同日免密）：遮罩交给 onAuthed（watch）关闭
       // 若 watch 尚未跑完，仅更新文案；若已完成则不再重新打开遮罩
       if (!_dataLoadDone) {
         showBoot(t('boot.restored'), t('boot.restoredDetail'))
       }
-    } else if (currentUser.value && !unlockStatus.needPassword) {
-      // 有 session 但密钥未恢复，仍需输入密码
-      syncLog.info('今日已解锁过密码，等待用户输入密码派生密钥')
-      hideBoot()
-      // 未解锁：立刻让已打开的 Salesforce 页藏掉浮动栏
-      try {
-        chrome.runtime.sendMessage({ action: 'toolFloatSignedOut' }, () => {
-          void chrome.runtime.lastError
-        })
-      } catch { /* ignore */ }
     } else {
       // 需要登录/解锁：关闭遮罩，显示 AuthScreen
       hideBoot()

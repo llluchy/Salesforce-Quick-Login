@@ -12,6 +12,10 @@ import {
   STORAGE_KEY_GROUPS,
   STORAGE_KEY_SESSION
 } from './constants.js'
+import {
+  DAY_UNLOCK_STORAGE_KEY,
+  SESSION_KEY_UNLOCK_DAY
+} from './dayUnlockKey.js'
 
 /** 旧版单独存放的 Passkey，迁移后仍可能留在本机。 */
 export const LEGACY_PASSKEY_STORAGE_KEY = '__sf_passkey_credentials'
@@ -25,12 +29,15 @@ export const LOCAL_ACCOUNT_SECRET_KEYS = [
   STORAGE_KEY_GROUPS,
   LEGACY_PASSKEY_STORAGE_KEY,
   CRYPTO_KEY_STORAGE_KEY,
+  // 仅当日有效的解锁包装；登出必须清
+  DAY_UNLOCK_STORAGE_KEY,
   STORAGE_KEY_SESSION
 ]
 
 /** chrome.storage.session 里要删掉的账号机密。 */
 export const SESSION_ACCOUNT_SECRET_KEYS = [
   'sf_userKeyJwk',
+  SESSION_KEY_UNLOCK_DAY,
   SESSION_KEY_LOGGED_IN,
   'sf_environments',
   'pendingLoginEnv',
@@ -105,8 +112,9 @@ export async function clearLocalAccountSecrets({ local, session } = {}) {
 }
 
 /**
- * 付费制：清掉 durable 本地业务镜像与主密钥 JWK，以及未解锁时的 session 明文/主密钥残留。
+ * 付费制：清掉 durable 本地业务镜像与旧版无限期主密钥 JWK，以及未解锁时的 session 明文/主密钥残留。
  * 不删 Auth session（background 仍需）、不删安装 ID / 语言等非机密偏好。
+ * 默认不删 DAY_UNLOCK_STORAGE_KEY（仅当日包装，供同日免密）；登出走 clearLocalAccountSecrets。
  */
 export const DURABLE_BUSINESS_SECRET_KEYS = [
   STORAGE_KEY,
@@ -117,24 +125,31 @@ export const DURABLE_BUSINESS_SECRET_KEYS = [
 
 export const SESSION_UNLOCK_SECRET_KEYS = [
   'sf_userKeyJwk',
+  SESSION_KEY_UNLOCK_DAY,
   SESSION_KEY_LOGGED_IN,
   'sf_environments',
   'pendingLoginEnv'
 ]
 
 /**
- * @param {{ local?: { remove: Function }, session?: { remove: Function }, includeSession?: boolean }} [opts]
+ * @param {{ local?: { remove: Function }, session?: { remove: Function }, includeSession?: boolean, includeDayUnlock?: boolean }} [opts]
  * includeSession 默认 true：未解锁时清掉 session 明文/JWK；内存已持钥时可只 scrub durable。
+ * includeDayUnlock 默认 false：保留当日解锁包装；跨日/错钥/登出时再清。
  */
 export async function scrubLocalBusinessAndMasterKey({
   local,
   session,
-  includeSession = true
+  includeSession = true,
+  includeDayUnlock = false
 } = {}) {
+  const localKeys = includeDayUnlock
+    ? [...DURABLE_BUSINESS_SECRET_KEYS, DAY_UNLOCK_STORAGE_KEY]
+    : DURABLE_BUSINESS_SECRET_KEYS
+
   if (local) {
-    if (typeof local.remove === 'function') await local.remove(DURABLE_BUSINESS_SECRET_KEYS)
+    if (typeof local.remove === 'function') await local.remove(localKeys)
   } else {
-    await defaultLocalRemove(DURABLE_BUSINESS_SECRET_KEYS)
+    await defaultLocalRemove(localKeys)
   }
 
   if (!includeSession) return

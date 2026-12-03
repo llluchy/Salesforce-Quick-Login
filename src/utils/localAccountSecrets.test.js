@@ -4,6 +4,10 @@ import { describe, it } from 'node:test'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  DAY_UNLOCK_STORAGE_KEY,
+  SESSION_KEY_UNLOCK_DAY
+} from './dayUnlockKey.js'
+import {
   CRYPTO_KEY_STORAGE_KEY,
   LEGACY_PASSKEY_STORAGE_KEY,
   LOCAL_ACCOUNT_SECRET_KEYS,
@@ -60,6 +64,7 @@ function sampleLocal() {
     salesforce_groups: [{ id: 'group-1', name: '工作' }],
     [LEGACY_PASSKEY_STORAGE_KEY]: [{ credentialId: 'legacy-pk', privateKeyJwk: { k: 'legacy' } }],
     [CRYPTO_KEY_STORAGE_KEY]: { k: 'master-key', kty: 'oct' },
+    [DAY_UNLOCK_STORAGE_KEY]: { date: '2026-11-11', jwk: { k: 'day-master', kty: 'oct' } },
     __sf_supabase_session: { access_token: 'access-token', user: { id: 'user-1' } },
     ui_locale: 'ja',
     sfql_tool_float_pos: { top: 80, right: 0 },
@@ -78,6 +83,7 @@ function sampleLocal() {
 function sampleSession() {
   return {
     sf_userKeyJwk: { k: 'session-master' },
+    [SESSION_KEY_UNLOCK_DAY]: '2026-11-11',
     sf_isLoggedIn: true,
     sf_environments: [{ id: 'env-1', password: 'sf-password', totpSecret: 'JBSWY3DPEHPK3PXP' }],
     pendingLoginEnv: {
@@ -159,20 +165,31 @@ describe('clearLocalAccountSecrets', () => {
 })
 
 describe('scrubLocalBusinessAndMasterKey', () => {
-  it('清掉 durable 业务镜像与主密钥，并可只 scrub local', async () => {
+  it('清掉 durable 业务镜像与旧无限期主密钥，默认可保留当日解锁包装', async () => {
     const local = createMemoryArea(sampleLocal())
     const session = createMemoryArea(sampleSession())
     await scrubLocalBusinessAndMasterKey({ local, session, includeSession: false })
     for (const key of DURABLE_BUSINESS_SECRET_KEYS) {
       assert.equal(Object.hasOwn(local.data, key), false, key)
     }
+    assert.equal(Object.hasOwn(local.data, DAY_UNLOCK_STORAGE_KEY), true)
     assert.equal(Object.hasOwn(session.data, 'sf_userKeyJwk'), true)
+    assert.equal(Object.hasOwn(session.data, SESSION_KEY_UNLOCK_DAY), true)
     assert.equal(Object.hasOwn(session.data, 'sf_environments'), true)
 
     await scrubLocalBusinessAndMasterKey({ local, session, includeSession: true })
     for (const key of SESSION_UNLOCK_SECRET_KEYS) {
       assert.equal(Object.hasOwn(session.data, key), false, key)
     }
+    assert.equal(Object.hasOwn(local.data, DAY_UNLOCK_STORAGE_KEY), true)
+
+    await scrubLocalBusinessAndMasterKey({
+      local,
+      session,
+      includeSession: false,
+      includeDayUnlock: true
+    })
+    assert.equal(Object.hasOwn(local.data, DAY_UNLOCK_STORAGE_KEY), false)
   })
 })
 
@@ -183,14 +200,17 @@ describe('退出路径会清本机机密，且不登出已打开的网站', () =
     assert.ok(calls.length >= 3, 'signOut、设备码不匹配、SIGNED_OUT 都要清')
     assert.equal(authSrc.includes('chrome.cookies'), false)
     assert.equal(authSrc.includes('cookies.remove'), false)
-    assert.equal(authSrc.includes('loadCryptoKey'), false, '禁止从 local 恢复主密钥')
+    assert.equal(authSrc.includes('loadCryptoKey'), false, '禁止从旧 durable 主密钥键恢复')
     assert.match(authSrc, /scrubLocalBusinessAndMasterKey/)
     assert.match(authSrc, /throwIfCloudKeyNotUsable|canUnlockWithKey/)
+    assert.match(authSrc, /loadSameDayUnlockKey|saveDayUnlockKey/)
+    assert.match(authSrc, /DAY_UNLOCK_STORAGE_KEY|localCalendarDate/)
 
     const clearer = readFileSync(resolve(root, 'src/utils/localAccountSecrets.js'), 'utf8')
     assert.equal(clearer.includes('chrome.cookies'), false)
     assert.equal(clearer.includes('.from('), false)
     assert.equal(clearer.includes('lastSfHostname'), false)
+    assert.match(clearer, /DAY_UNLOCK_STORAGE_KEY/)
   })
 
   it('saveEnvironments 写回前必须校验能解云端', () => {
