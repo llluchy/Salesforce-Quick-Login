@@ -12,6 +12,12 @@ import { handleApexLogMessage, initApexLogBackground } from './src/tools/apex-lo
 import { createToolFloatMessageHandler } from './src/utils/toolFloatController.js'
 import { createLocaleMessageHandler } from './src/utils/localeController.js'
 import {
+  buildUserSearchSoql,
+  normalizeUserRecords,
+  toUserSearchApiHost,
+  USER_SEARCH_LIMIT
+} from './src/utils/manageUsersEnhance.js'
+import {
   createPaymentGateMessageHandler,
   resolveToolFloatVisibleWithPaymentGate
 } from './src/utils/paymentGateController.js'
@@ -343,6 +349,41 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         sendResponse(result)
       })
       .catch((error) => sendResponse({ success: false, error: error.message || String(error) }))
+    return true
+  }
+
+  // ManageUsers 浮动检索：只收关键字，SOQL 在此拼出；不把 sid 回给页面
+  if (request.action === 'sfSearchUsers') {
+    const soql = buildUserSearchSoql(request.query || '', { limit: USER_SEARCH_LIMIT })
+    if (!soql) {
+      sendResponse({ success: true, users: [], truncated: false })
+      return true
+    }
+    handlePaymentGateMessage.assertToolsAllowed()
+      .then((gate) => {
+        if (!gate.ok) {
+          sendResponse({ success: false, error: gate.decision || 'blocked', reason: gate.reason })
+          return null
+        }
+        return sfRestViaSession(
+          toUserSearchApiHost(request.hostname || ''),
+          `/query/?q=${encodeURIComponent(soql)}`
+        )
+      })
+      .then((result) => {
+        if (result == null) return
+        const { users, truncated } = normalizeUserRecords(result.data?.records, {
+          limit: USER_SEARCH_LIMIT
+        })
+        sendResponse({ success: true, users, truncated, hostname: result.hostname })
+      })
+      .catch((error) =>
+        sendResponse({
+          success: false,
+          error: error.message || String(error),
+          code: error.name === 'Unauthorized' || /sid/i.test(error.message || '') ? 'NO_SESSION' : ''
+        })
+      )
     return true
   }
 

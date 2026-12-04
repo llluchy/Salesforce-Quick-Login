@@ -1,53 +1,38 @@
 /**
- * ManageUsers Setup：可开关浮动检索面板 + 各帧本地筛选已渲染用户行。
- * 默认只显示小入口，打开后才展示检索区；表层 Shadow 浮动，不嵌入官方 DOM。
- * 不读 Cookie/凭证，不调 Salesforce API，不写 Org 数据。
+ * ManageUsers Setup：可开关浮动检索面板，经 background 用当前 Org 会话查全量 User。
+ * 只在顶层帧挂 Shadow 宿主，不改官方 DOM；关键字由 background 拼 SOQL，sid 不回到页面。
  */
 import {
   MANAGE_USERS_HOST_ID,
-  MANAGE_USERS_MSG_SOURCE,
-  applyRowVisibility,
-  buildFilterMessage,
-  buildFilterResultMessage,
-  collectFilterableRows,
-  isManageUsersFilterMessage,
-  isManageUsersFilterResultMessage,
+  buildUserDetailPath,
   isManageUsersPath,
-  isSalesforceHost,
-  shouldFilterDocumentInFrame
+  isSalesforceHost
 } from '../utils/manageUsersEnhance.js'
 
 ;(function manageUsersEnhance() {
   'use strict'
 
+  if (window !== window.top) return
   if (window.__sfManageUsersEnhanceInjected) return
   window.__sfManageUsersEnhanceInjected = true
 
-  const isTop = window === window.top
+  const SEARCH_DEBOUNCE_MS = 400
+
   let lastPath = ''
   let panelHost = null
   let statusEl = null
+  let resultsEl = null
   let inputEl = null
   let panelOpen = false
-  let pendingRequestId = ''
-  let lastHandledRequestId = ''
-  let aggregate = null
-  let aggregateTimer = null
+  let searchSeq = 0
+  let debounceTimer = null
 
-  function t(key, fallback, substitutions) {
+  function t(key, substitutions) {
     try {
-      const msg = chrome.i18n.getMessage(key, substitutions)
-      if (msg) return msg
+      return chrome.i18n.getMessage(key, substitutions) || key
     } catch {
-      /* ignore */
+      return key
     }
-    if (substitutions == null) return fallback
-    const arr = Array.isArray(substitutions) ? substitutions : [substitutions]
-    let out = String(fallback)
-    arr.forEach((v, i) => {
-      out = out.replace(new RegExp(`\\$${i + 1}`, 'g'), v != null ? String(v) : '')
-    })
-    return out
   }
 
   function currentPath() {
@@ -58,133 +43,123 @@ import {
     }
   }
 
-  function applyLocalFilter(query) {
-    const root = document.documentElement || document.body
-    if (!root) {
-      return { matched: 0, hidden: 0, total: 0 }
-    }
-    const rows = collectFilterableRows(root)
-    return applyRowVisibility(rows, query)
-  }
-
-  /**
-   * 顶层 Lightning 壳不要改表格 DOM（易触发 SPA 重建、摘掉通用浮动栏）。
-   * 只向子帧广播；子帧 content script 负责本地筛选。
-   */
-  function applyFilterInThisFrame(query) {
-    if (!shouldFilterDocumentInFrame(isTop)) {
-      return { matched: 0, hidden: 0, total: 0 }
-    }
-    return applyLocalFilter(query)
-  }
-
-  function reportResult(requestId, stats) {
-    const payload = buildFilterResultMessage({
-      requestId,
-      matched: stats.matched,
-      hidden: stats.hidden,
-      total: stats.total,
-      frameHref: (() => {
-        try {
-          return String(location.href || '')
-        } catch {
-          return ''
-        }
-      })()
-    })
-    try {
-      if (!isTop && window.top) {
-        window.top.postMessage(payload, '*')
-      }
-    } catch {
-      /* 跨域顶层不可写时忽略；本帧筛选已完成 */
-    }
-    return payload
-  }
-
-  function relayToChildFrames(message) {
-    const frames = document.querySelectorAll('iframe')
-    for (const frame of frames) {
+  function sendMsg(payload) {
+    return new Promise((resolve) => {
       try {
-        frame.contentWindow?.postMessage(message, '*')
-      } catch {
-        /* 跨域 postMessage 仍可发送；contentWindow 缺失则跳过 */
+        chrome.runtime.sendMessage(payload, (response) => {
+          if (chrome.runtime.lastError) {
+            resolve({ success: false, error: chrome.runtime.lastError.message })
+            return
+          }
+          resolve(response || { success: false, error: '' })
+        })
+      } catch (e) {
+        resolve({ success: false, error: e?.message || String(e) })
       }
-    }
+    })
   }
 
-  function onFilterMessage(data) {
-    if (!isManageUsersFilterMessage(data)) return
-    // 顶层广播 + 子帧再接力时，同一 requestId 只处理一次，避免重复计数
-    if (data.requestId && data.requestId === lastHandledRequestId) return
-    if (data.requestId) lastHandledRequestId = data.requestId
+  function errorText(res) {
+    const err = String(res?.error || '')
+    if (err === 'need-login') return t('paymentNeedLogin')
+    if (err === 'need-payment') return t('paymentNeedPayment')
+    if (err === 'blocked') return t('paymentBlocked')
+    if (res?.code === 'NO_SESSION') return t('manageUsersSearchNoSession')
+    return t('manageUsersSearchFailed', [err])
+  }
 
-    if (isTop) {
-      // 顶层只转发，不改壳层 DOM
-      relayToChildFrames(data)
+  function setStatus(text) {
+    if (statusEl) statusEl.textContent = text || ''
+  }
+
+  function clearResults() {
+    if (resultsEl) resultsEl.replaceChildren()
+  }
+
+  function renderUsers(users) {
+    if (!resultsEl) return
+    const frag = document.createDocumentFragment()
+    for (const u of users) {
+      const li = document.createElement('li')
+      li.className = 'item'
+
+      const top = document.createElement('div')
+      top.className = 'line1'
+      const href = buildUserDetailPath(u.id)
+      const name = document.createElement(href ? 'a' : 'span')
+      name.className = 'name'
+      name.textContent = u.name || u.username || u.id
+      if (href) {
+        name.href = href
+        name.target = '_top'
+      }
+      top.appendChild(name)
+      if (!u.isActive) {
+        const badge = document.createElement('span')
+        badge.className = 'badge'
+        badge.textContent = t('manageUsersSearchInactive')
+        top.appendChild(badge)
+      }
+      li.appendChild(top)
+
+      const line2 = [u.username, u.email && u.email !== u.username ? u.email : '', u.alias]
+        .filter(Boolean)
+        .join(' · ')
+      if (line2) {
+        const el = document.createElement('div')
+        el.className = 'meta'
+        el.textContent = line2
+        li.appendChild(el)
+      }
+      const line3 = [u.profile, u.role, u.title, u.department].filter(Boolean).join(' · ')
+      if (line3) {
+        const el = document.createElement('div')
+        el.className = 'meta sub'
+        el.textContent = line3
+        li.appendChild(el)
+      }
+      frag.appendChild(li)
+    }
+    resultsEl.replaceChildren(frag)
+  }
+
+  async function runSearch(query) {
+    if (debounceTimer) {
+      clearTimeout(debounceTimer)
+      debounceTimer = null
+    }
+    const seq = ++searchSeq
+    const q = String(query || '').trim()
+    if (!q) {
+      clearResults()
+      setStatus('')
       return
     }
-    const stats = applyFilterInThisFrame(data.query)
-    reportResult(data.requestId, stats)
-    relayToChildFrames(data)
-  }
-
-  window.addEventListener('message', (event) => {
-    const data = event.data
-    if (!data || data.source !== MANAGE_USERS_MSG_SOURCE) return
-    if (isManageUsersFilterMessage(data)) {
-      onFilterMessage(data)
+    setStatus(t('manageUsersSearchLoading'))
+    const res = await sendMsg({ action: 'sfSearchUsers', hostname: location.hostname, query: q })
+    if (seq !== searchSeq) return
+    if (!res?.success) {
+      clearResults()
+      setStatus(errorText(res))
       return
     }
-    if (isTop && isManageUsersFilterResultMessage(data)) {
-      onFilterResult(data)
+    const users = Array.isArray(res.users) ? res.users : []
+    renderUsers(users)
+    if (!users.length) {
+      setStatus(t('manageUsersSearchNoMatch'))
+    } else if (res.truncated) {
+      setStatus(t('manageUsersSearchTruncated', [String(users.length)]))
+    } else {
+      setStatus(t('manageUsersSearchCount', [String(users.length)]))
     }
-  })
-
-  function onFilterResult(data) {
-    if (!aggregate || data.requestId !== pendingRequestId) return
-    aggregate.matched += Number(data.matched) || 0
-    aggregate.hidden += Number(data.hidden) || 0
-    aggregate.total += Number(data.total) || 0
-    aggregate.replies += 1
-    renderStatusFromAggregate()
   }
 
-  function renderStatusFromAggregate() {
-    if (!statusEl || !aggregate) return
-    if (aggregate.total <= 0) {
-      statusEl.textContent = t(
-        'manageUsersFilterNoRows',
-        '当前可见区域未找到可筛选的用户行（列表可能仍在加载，或位于扩展未注入的跨域帧）'
-      )
-      return
-    }
-    statusEl.textContent = t(
-      'manageUsersFilterStatus',
-      '显示 $1 / $2 行（仅本机已加载列表）',
-      [String(aggregate.matched), String(aggregate.total)]
-    )
-  }
-
-  function runFilter(query) {
-    const requestId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-    pendingRequestId = requestId
-    aggregate = { matched: 0, hidden: 0, total: 0, replies: 0 }
-    if (aggregateTimer) clearTimeout(aggregateTimer)
-    const message = buildFilterMessage(query, requestId)
-    onFilterMessage(message)
-    aggregateTimer = setTimeout(() => {
-      renderStatusFromAggregate()
-    }, 350)
-  }
-
-  function clearFiltersQuietly() {
-    const requestId = `clear_${Date.now()}`
-    lastHandledRequestId = ''
-    pendingRequestId = requestId
-    aggregate = null
-    const message = buildFilterMessage('', requestId)
-    onFilterMessage(message)
+  function scheduleSearch(query) {
+    if (debounceTimer) clearTimeout(debounceTimer)
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null
+      runSearch(query)
+    }, SEARCH_DEBOUNCE_MS)
   }
 
   function setPanelOpen(open) {
@@ -195,26 +170,16 @@ import {
     const toggle = root.querySelector('[data-act="toggle"]')
     if (shell) shell.dataset.open = panelOpen ? '1' : '0'
     if (toggle) {
+      const label = panelOpen ? t('manageUsersFilterClose') : t('manageUsersFilterOpen')
       toggle.setAttribute('aria-expanded', panelOpen ? 'true' : 'false')
-      toggle.title = panelOpen
-        ? t('manageUsersFilterClose', '关闭筛选')
-        : t('manageUsersFilterOpen', '打开用户筛选')
-      toggle.setAttribute(
-        'aria-label',
-        panelOpen
-          ? t('manageUsersFilterClose', '关闭筛选')
-          : t('manageUsersFilterOpen', '打开用户筛选')
-      )
+      toggle.title = label
+      toggle.setAttribute('aria-label', label)
     }
     if (panelOpen && inputEl) {
       try {
         inputEl.focus({ preventScroll: true })
       } catch {
-        try {
-          inputEl.focus()
-        } catch {
-          /* ignore */
-        }
+        /* ignore */
       }
     }
   }
@@ -228,19 +193,17 @@ import {
       try {
         host.remove()
       } catch {
-        try {
-          if (host.parentNode) host.parentNode.removeChild(host)
-        } catch {
-          /* ignore */
-        }
+        /* ignore */
       }
     }
+    searchSeq++
+    if (debounceTimer) clearTimeout(debounceTimer)
+    debounceTimer = null
     panelHost = null
     statusEl = null
+    resultsEl = null
     inputEl = null
     panelOpen = false
-    // 离开页面时恢复各帧已隐藏的行（顶层只广播，不改壳层）
-    clearFiltersQuietly()
   }
 
   function wirePanel(shadow) {
@@ -251,51 +214,46 @@ import {
     const clearBtn = shadow.querySelector('[data-act="clear"]')
     const label = shadow.querySelector('.label')
     statusEl = shadow.querySelector('.status')
+    resultsEl = shadow.querySelector('.results')
     inputEl = search
 
-    label.textContent = t('manageUsersFilterLabel', '用户列表筛选')
-    search.placeholder = t('manageUsersFilterPlaceholder', '在已显示的用户中筛选…')
-    searchBtn.textContent = t('manageUsersFilterButton', '检索')
-    clearBtn.textContent = t('manageUsersFilterClear', '清除')
-    closeBtn.textContent = t('manageUsersFilterClose', '关闭')
-    closeBtn.setAttribute('aria-label', t('manageUsersFilterClose', '关闭筛选'))
-    statusEl.textContent = t(
-      'manageUsersFilterHint',
-      '仅筛选本页已加载且你可见的行，不会请求 Salesforce 或绕过权限'
-    )
-    toggle.textContent = t('manageUsersFilterToggle', '筛选')
-    toggle.title = t('manageUsersFilterOpen', '打开用户筛选')
-    toggle.setAttribute('aria-label', t('manageUsersFilterOpen', '打开用户筛选'))
-    toggle.setAttribute('aria-expanded', 'false')
+    label.textContent = t('manageUsersFilterLabel')
+    search.placeholder = t('manageUsersFilterPlaceholder')
+    search.setAttribute('aria-label', t('manageUsersFilterLabel'))
+    searchBtn.textContent = t('manageUsersFilterButton')
+    clearBtn.textContent = t('manageUsersFilterClear')
+    closeBtn.textContent = t('manageUsersFilterClose')
+    closeBtn.setAttribute('aria-label', t('manageUsersFilterClose'))
+    resultsEl.setAttribute('aria-label', t('manageUsersFilterLabel'))
+    toggle.textContent = t('manageUsersFilterToggle')
     toggle.setAttribute('aria-controls', 'sf-ql-mu-panel')
 
-    const doSearch = () => runFilter(search.value)
-    toggle.addEventListener('click', (e) => {
+    const stop = (e) => {
       e.preventDefault()
       e.stopPropagation()
+    }
+    toggle.addEventListener('click', (e) => {
+      stop(e)
       setPanelOpen(!panelOpen)
     })
     closeBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
+      stop(e)
       setPanelOpen(false)
     })
     searchBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      doSearch()
+      stop(e)
+      runSearch(search.value)
     })
     clearBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
+      stop(e)
       search.value = ''
-      runFilter('')
-      statusEl.textContent = t('manageUsersFilterCleared', '已恢复显示本页已加载的行')
+      runSearch('')
     })
+    search.addEventListener('input', () => scheduleSearch(search.value))
     search.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault()
-        doSearch()
+        runSearch(search.value)
       } else if (e.key === 'Escape') {
         e.preventDefault()
         setPanelOpen(false)
@@ -304,7 +262,6 @@ import {
   }
 
   function ensurePanel() {
-    if (!isTop) return
     if (!isSalesforceHost(location.hostname)) return
     if (!isManageUsersPath(currentPath())) {
       if (panelHost) removePanel()
@@ -314,15 +271,12 @@ import {
     const existing = document.getElementById(MANAGE_USERS_HOST_ID)
     if (existing) {
       panelHost = existing
-      // 幂等纠正位置（右侧，相对旧左上再下移约 100px）
-      existing.style.top = '172px'
-      existing.style.right = '48px'
-      existing.style.left = 'auto'
       if (!existing.shadowRoot) return
-      statusEl = existing.shadowRoot.querySelector('.status')
-      inputEl = existing.shadowRoot.querySelector('.search')
-      const shell = existing.shadowRoot.querySelector('.shell')
-      if (shell) shell.style.alignItems = 'flex-end'
+      const root = existing.shadowRoot
+      statusEl = root.querySelector('.status')
+      resultsEl = root.querySelector('.results')
+      inputEl = root.querySelector('.search')
+      const shell = root.querySelector('.shell')
       panelOpen = !!(shell && shell.dataset.open === '1')
       return
     }
@@ -380,8 +334,7 @@ import {
           border-radius: 10px;
           box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
           color: #0f172a;
-          min-width: min(420px, 88vw);
-          max-width: min(520px, 92vw);
+          width: min(460px, 88vw);
         }
         .shell[data-open="1"] .panel { display: flex; }
         .header {
@@ -441,8 +394,56 @@ import {
           font-size: 12px;
           color: #64748b;
           line-height: 1.35;
-          min-height: 16px;
         }
+        .status:empty { display: none; }
+        .results {
+          flex: 1 1 100%;
+          list-style: none;
+          margin: 0;
+          padding: 0;
+          max-height: min(420px, 55vh);
+          overflow-y: auto;
+          border-top: 1px solid #e2e8f0;
+        }
+        .results:empty { display: none; }
+        .item {
+          padding: 8px 2px;
+          border-bottom: 1px solid #f1f5f9;
+        }
+        .item:last-child { border-bottom: none; }
+        .line1 {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .name {
+          font-size: 13px;
+          font-weight: 600;
+          color: #0b5cab;
+          text-decoration: none;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        a.name:hover { text-decoration: underline; }
+        .badge {
+          flex: none;
+          font-size: 11px;
+          padding: 1px 6px;
+          border-radius: 999px;
+          background: #f1f5f9;
+          color: #64748b;
+          border: 1px solid #e2e8f0;
+        }
+        .meta {
+          font-size: 12px;
+          color: #475569;
+          margin-top: 2px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .meta.sub { color: #94a3b8; }
       </style>
       <div class="shell" data-open="0">
         <button type="button" class="toggle" data-act="toggle"></button>
@@ -455,6 +456,7 @@ import {
           <button type="button" class="btn primary" data-act="search"></button>
           <button type="button" class="btn secondary" data-act="clear"></button>
           <div class="status" aria-live="polite"></div>
+          <ul class="results"></ul>
         </div>
       </div>
     `
@@ -473,7 +475,6 @@ import {
   }
 
   function syncRoute() {
-    if (!isTop) return
     if (!isSalesforceHost(location.hostname)) return
     const path = currentPath()
     if (path === lastPath && panelHost && document.getElementById(MANAGE_USERS_HOST_ID)) {
@@ -484,11 +485,8 @@ import {
     else if (panelHost) removePanel()
   }
 
-  // 子帧：只负责收消息做本地筛选；顶层额外做路由挂卸
-  if (isTop) {
-    syncRoute()
-    setInterval(syncRoute, 800)
-    document.addEventListener('DOMContentLoaded', syncRoute, { once: true })
-    window.addEventListener('popstate', syncRoute)
-  }
+  syncRoute()
+  setInterval(syncRoute, 800)
+  document.addEventListener('DOMContentLoaded', syncRoute, { once: true })
+  window.addEventListener('popstate', syncRoute)
 })()

@@ -1,40 +1,43 @@
 /**
- * ManageUsers Setup 页本地筛选：纯函数，供 content script 与单测共用。
- * 只处理已渲染 DOM 文本，不发起网络请求、不读凭证。
+ * ManageUsers Setup 页全量用户检索：纯函数，供 content script / background 与单测共用。
+ * SOQL 只在 background 由关键字拼出，content 不能传入任意语句。
  */
 
-export const MANAGE_USERS_MSG_SOURCE = 'sf-ql-manage-users'
 export const MANAGE_USERS_HOST_ID = 'sf-ql-manage-users-float'
-export const MANAGE_USERS_ROW_FLAG = 'data-sf-ql-mu-filter'
-export const TOOL_FLOAT_RAIL_HOST_ID = 'sf-ql-tool-float-rail'
-export const OBJECT_SEARCH_MODAL_HOST_ID = 'sf-ql-object-search-modal'
 
-/** 扩展自建表层宿主：筛选时必须跳过，避免误改/触发壳层重建。 */
-export function isExtensionOverlayHost(node) {
-  if (!node || node.nodeType !== 1) return false
-  const id = node.id || ''
-  if (
-    id === MANAGE_USERS_HOST_ID ||
-    id === TOOL_FLOAT_RAIL_HOST_ID ||
-    id === OBJECT_SEARCH_MODAL_HOST_ID
-  ) {
-    return true
-  }
-  try {
-    if (node.getAttribute && node.getAttribute('data-sf-ql')) return true
-  } catch {
-    /* ignore */
-  }
-  return false
-}
+export const USER_SEARCH_LIMIT = 200
+export const USER_SEARCH_MAX_TOKENS = 6
 
-/**
- * 是否在本帧对 document 做行筛选。
- * 顶层 Lightning 壳禁止筛选，以免 SPA 重建摘掉通用浮动栏。
- */
-export function shouldFilterDocumentInFrame(isTopFrame) {
-  return isTopFrame !== true
-}
+/** 融合检索字段：每个关键字在这些字段任一命中即可 */
+export const USER_SEARCH_FIELDS = [
+  'Name',
+  'Username',
+  'Email',
+  'Alias',
+  'CommunityNickname',
+  'Title',
+  'Department',
+  'CompanyName',
+  'EmployeeNumber',
+  'FederationIdentifier',
+  'Profile.Name',
+  'UserRole.Name'
+]
+
+const USER_SELECT_FIELDS = [
+  'Id',
+  'Name',
+  'Username',
+  'Email',
+  'Alias',
+  'IsActive',
+  'Title',
+  'Department',
+  'Profile.Name',
+  'UserRole.Name'
+]
+
+const USER_ID_RE = /^005[a-zA-Z0-9]{12}(?:[a-zA-Z0-9]{3})?$/
 
 /** Lightning Setup：/lightning/setup/ManageUsers 及其子路径 */
 export function isManageUsersPath(pathname) {
@@ -58,133 +61,94 @@ export function isSalesforceHost(hostname) {
   )
 }
 
-export function normalizeFilterQuery(query) {
-  return String(query ?? '')
+/** Setup 域（*.my.salesforce-setup.com）的 API 会话在对应 my.salesforce.com 上 */
+export function toUserSearchApiHost(hostname) {
+  return String(hostname ?? '')
     .trim()
     .toLowerCase()
-    .replace(/\s+/g, ' ')
+    .replace(/\.salesforce-setup\.com$/, '.salesforce.com')
 }
 
-export function rowMatchesQuery(rowText, query) {
-  const q = normalizeFilterQuery(query)
-  if (!q) return true
-  const text = String(rowText ?? '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-  return text.includes(q)
-}
-
-/**
- * 判断 tr 是否像数据行（有 td，且非表头）。
- */
-export function isFilterableTableRow(tr) {
-  if (!tr || tr.tagName !== 'TR') return false
-  if (tr.closest('thead')) return false
-  if (tr.querySelector('th') && !tr.querySelector('td')) return false
-  const cells = tr.querySelectorAll('td')
-  if (cells.length < 2) return false
-  const text = (tr.textContent || '').replace(/\s+/g, ' ').trim()
-  if (text.length < 2) return false
-  return true
-}
-
-/**
- * 深度遍历（含 open ShadowRoot）收集可筛选行。
- * 跳过扩展自建 overlay 宿主及其子树，避免误伤浮动栏等。
- * @param {ParentNode} root
- * @returns {HTMLTableRowElement[]}
- */
-export function collectFilterableRows(root) {
-  const rows = []
+/** 空白分词、去重（不区分大小写），最多 USER_SEARCH_MAX_TOKENS 个 */
+export function tokenizeUserQuery(query) {
+  const parts = String(query ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
   const seen = new Set()
-
-  function visit(node) {
-    if (!node || seen.has(node)) return
-    if (node.nodeType === 1) {
-      seen.add(node)
-      if (isExtensionOverlayHost(node)) return
-      if (node.tagName === 'TR' && isFilterableTableRow(node)) {
-        rows.push(node)
-      }
-      if (node.shadowRoot) visit(node.shadowRoot)
-      const children = node.children
-      if (children) {
-        for (let i = 0; i < children.length; i++) visit(children[i])
-      }
-      return
-    }
-    if (node.nodeType === 11) {
-      // DocumentFragment / ShadowRoot
-      const children = node.children
-      if (children) {
-        for (let i = 0; i < children.length; i++) visit(children[i])
-      }
-    }
+  const out = []
+  for (const p of parts) {
+    const key = p.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(p)
+    if (out.length >= USER_SEARCH_MAX_TOKENS) break
   }
+  return out
+}
 
-  visit(root)
-  return rows
+/** SOQL 字符串字面量 + LIKE 通配转义 */
+export function escapeSoqlLike(value) {
+  return String(value ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/%/g, '\\%')
+    .replace(/_/g, '\\_')
+}
+
+export function isUserId(token) {
+  return USER_ID_RE.test(String(token ?? ''))
 }
 
 /**
- * 按查询显示/隐藏行；空查询恢复全部。
- * @returns {{ matched: number, hidden: number, total: number }}
+ * 每个关键字：任一字段 LIKE %kw% 即命中；多个关键字之间 AND。
+ * 不过滤 IsActive，含停用用户。空查询返回 ''。
  */
-export function applyRowVisibility(rows, query) {
-  const list = Array.isArray(rows) ? rows : []
-  const q = normalizeFilterQuery(query)
-  let matched = 0
-  let hidden = 0
-
-  for (const row of list) {
-    if (!row || !row.style) continue
-    const text = row.textContent || ''
-    const show = rowMatchesQuery(text, q)
-    if (show) {
-      matched += 1
-      if (row.getAttribute(MANAGE_USERS_ROW_FLAG) === '1') {
-        row.style.removeProperty('display')
-        row.removeAttribute(MANAGE_USERS_ROW_FLAG)
-      }
-    } else {
-      hidden += 1
-      row.style.display = 'none'
-      row.setAttribute(MANAGE_USERS_ROW_FLAG, '1')
-    }
-  }
-
-  return { matched, hidden, total: list.length }
+export function buildUserSearchSoql(query, { limit = USER_SEARCH_LIMIT } = {}) {
+  const tokens = tokenizeUserQuery(query)
+  if (!tokens.length) return ''
+  const groups = tokens.map((token) => {
+    const like = `'%${escapeSoqlLike(token)}%'`
+    const ors = USER_SEARCH_FIELDS.map((f) => `${f} LIKE ${like}`)
+    if (isUserId(token)) ors.push(`Id = '${token}'`)
+    return `(${ors.join(' OR ')})`
+  })
+  const n = Math.max(1, Math.min(Number(limit) || USER_SEARCH_LIMIT, 2000))
+  return (
+    `SELECT ${USER_SELECT_FIELDS.join(', ')} FROM User` +
+    ` WHERE ${groups.join(' AND ')}` +
+    ` ORDER BY Name ASC LIMIT ${n + 1}`
+  )
 }
 
-export function clearRowVisibility(rows) {
-  return applyRowVisibility(rows, '')
+/** REST query 结果 → 面板展示用记录；启用用户排前，同组保持原顺序 */
+export function normalizeUserRecords(records, { limit = USER_SEARCH_LIMIT } = {}) {
+  const list = Array.isArray(records) ? records : []
+  const users = list
+    .filter((r) => r && r.Id)
+    .map((r) => ({
+      id: String(r.Id),
+      name: r.Name || '',
+      username: r.Username || '',
+      email: r.Email || '',
+      alias: r.Alias || '',
+      isActive: r.IsActive !== false,
+      title: r.Title || '',
+      department: r.Department || '',
+      profile: r.Profile?.Name || '',
+      role: r.UserRole?.Name || ''
+    }))
+  const truncated = users.length > limit
+  const kept = users.slice(0, limit)
+  const active = kept.filter((u) => u.isActive)
+  const inactive = kept.filter((u) => !u.isActive)
+  return { users: [...active, ...inactive], truncated }
 }
 
-export function buildFilterMessage(query, requestId) {
-  return {
-    source: MANAGE_USERS_MSG_SOURCE,
-    action: 'filter',
-    query: String(query ?? ''),
-    requestId: requestId || `${Date.now()}`
-  }
-}
-
-export function buildFilterResultMessage({ requestId, matched, hidden, total, frameHref }) {
-  return {
-    source: MANAGE_USERS_MSG_SOURCE,
-    action: 'filterResult',
-    requestId,
-    matched: matched || 0,
-    hidden: hidden || 0,
-    total: total || 0,
-    frameHref: frameHref || ''
-  }
-}
-
-export function isManageUsersFilterMessage(data) {
-  return !!(data && data.source === MANAGE_USERS_MSG_SOURCE && data.action === 'filter')
-}
-
-export function isManageUsersFilterResultMessage(data) {
-  return !!(data && data.source === MANAGE_USERS_MSG_SOURCE && data.action === 'filterResult')
+/** Setup 内打开用户详情（经典详情页嵌在 Lightning Setup 中） */
+export function buildUserDetailPath(userId) {
+  const id = String(userId ?? '')
+  if (!/^[a-zA-Z0-9]{15,18}$/.test(id)) return ''
+  const address = encodeURIComponent(`/${id}?noredirect=1&isUserEntityOverride=1`)
+  return `/lightning/setup/ManageUsers/page?address=${address}`
 }

@@ -138,19 +138,19 @@
     "message": "疑问 / 联系"
   },
   "manageUsersFilterLabel": {
-    "message": "用户列表筛选"
+    "message": "用户检索"
   },
   "manageUsersFilterToggle": {
-    "message": "筛选"
+    "message": "检索用户"
   },
   "manageUsersFilterOpen": {
-    "message": "打开用户筛选"
+    "message": "打开用户检索"
   },
   "manageUsersFilterClose": {
     "message": "关闭"
   },
   "manageUsersFilterPlaceholder": {
-    "message": "在已显示的用户中筛选…"
+    "message": "姓名、用户名、邮箱、简档、角色…"
   },
   "manageUsersFilterButton": {
     "message": "检索"
@@ -158,26 +158,43 @@
   "manageUsersFilterClear": {
     "message": "清除"
   },
-  "manageUsersFilterHint": {
-    "message": "仅筛选本页已加载且你可见的行，不会请求 Salesforce 或绕过权限"
+  "manageUsersSearchLoading": {
+    "message": "检索中…"
   },
-  "manageUsersFilterStatus": {
-    "message": "显示 $MATCHED$ / $TOTAL$ 行（仅本机已加载列表）",
+  "manageUsersSearchCount": {
+    "message": "找到 $COUNT$ 个用户",
     "placeholders": {
-      "matched": {
+      "count": {
         "content": "$1",
-        "example": "3"
-      },
-      "total": {
-        "content": "$2",
-        "example": "20"
+        "example": "12"
       }
     }
   },
-  "manageUsersFilterNoRows": {
-    "message": "当前可见区域未找到可筛选的用户行（列表可能仍在加载，或位于扩展未注入的跨域帧）"
+  "manageUsersSearchTruncated": {
+    "message": "仅显示前 $COUNT$ 个，可补充关键字缩小范围",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "200"
+      }
+    }
   },
-  "manageUsersFilterCleared": {
-    "message": "已恢复显示本页已加载的行"
+  "manageUsersSearchNoMatch": {
+    "message": "没有匹配的用户"
+  },
+  "manageUsersSearchNoSession": {
+    "message": "未找到 Salesforce 会话，请先登录该组织"
+  },
+  "manageUsersSearchFailed": {
+    "message": "检索失败：$ERROR$",
+    "placeholders": {
+      "error": {
+        "content": "$1",
+        "example": "INVALID_FIELD"
+      }
+    }
+  },
+  "manageUsersSearchInactive": {
+    "message": "停用"
   }
 }

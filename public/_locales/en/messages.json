@@ -138,19 +138,19 @@
     "message": "Questions / contact"
   },
   "manageUsersFilterLabel": {
-    "message": "User list filter"
+    "message": "User search"
   },
   "manageUsersFilterToggle": {
-    "message": "Filter"
+    "message": "Find users"
   },
   "manageUsersFilterOpen": {
-    "message": "Open user filter"
+    "message": "Open user search"
   },
   "manageUsersFilterClose": {
     "message": "Close"
   },
   "manageUsersFilterPlaceholder": {
-    "message": "Filter users already shown on this page…"
+    "message": "Name, username, email, profile, role…"
   },
   "manageUsersFilterButton": {
     "message": "Search"
@@ -158,26 +158,43 @@
   "manageUsersFilterClear": {
     "message": "Clear"
   },
-  "manageUsersFilterHint": {
-    "message": "Filters only rows already loaded and visible to you. Does not call Salesforce or bypass permissions."
+  "manageUsersSearchLoading": {
+    "message": "Searching…"
   },
-  "manageUsersFilterStatus": {
-    "message": "Showing $MATCHED$ / $TOTAL$ rows (loaded list only)",
+  "manageUsersSearchCount": {
+    "message": "$COUNT$ users found",
     "placeholders": {
-      "matched": {
+      "count": {
         "content": "$1",
-        "example": "3"
-      },
-      "total": {
-        "content": "$2",
-        "example": "20"
+        "example": "12"
       }
     }
   },
-  "manageUsersFilterNoRows": {
-    "message": "No filterable user rows in the visible area (list may still be loading, or sits in a frame the extension cannot inject)."
+  "manageUsersSearchTruncated": {
+    "message": "Showing first $COUNT$ — add keywords to narrow down",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "200"
+      }
+    }
   },
-  "manageUsersFilterCleared": {
-    "message": "Restored all loaded rows on this page"
+  "manageUsersSearchNoMatch": {
+    "message": "No matching users"
+  },
+  "manageUsersSearchNoSession": {
+    "message": "No Salesforce session found. Log in to this org first."
+  },
+  "manageUsersSearchFailed": {
+    "message": "Search failed: $ERROR$",
+    "placeholders": {
+      "error": {
+        "content": "$1",
+        "example": "INVALID_FIELD"
+      }
+    }
+  },
+  "manageUsersSearchInactive": {
+    "message": "Inactive"
   }
 }

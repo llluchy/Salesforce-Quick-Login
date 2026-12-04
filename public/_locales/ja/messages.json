@@ -138,19 +138,19 @@
     "message": "お問い合わせ"
   },
   "manageUsersFilterLabel": {
-    "message": "ユーザー一覧フィルタ"
+    "message": "ユーザー検索"
   },
   "manageUsersFilterToggle": {
-    "message": "フィルタ"
+    "message": "ユーザー検索"
   },
   "manageUsersFilterOpen": {
-    "message": "ユーザーフィルタを開く"
+    "message": "ユーザー検索を開く"
   },
   "manageUsersFilterClose": {
     "message": "閉じる"
   },
   "manageUsersFilterPlaceholder": {
-    "message": "表示中のユーザーを絞り込み…"
+    "message": "氏名・ユーザー名・メール・プロファイル・ロール…"
   },
   "manageUsersFilterButton": {
     "message": "検索"
@@ -158,26 +158,43 @@
   "manageUsersFilterClear": {
     "message": "クリア"
   },
-  "manageUsersFilterHint": {
-    "message": "このページに読み込み済みで閲覧可能な行のみ絞り込みます。Salesforce へは問い合わせず、権限も迂回しません。"
+  "manageUsersSearchLoading": {
+    "message": "検索中…"
   },
-  "manageUsersFilterStatus": {
-    "message": "$MATCHED$ / $TOTAL$ 行を表示（読み込み済み一覧のみ）",
+  "manageUsersSearchCount": {
+    "message": "$COUNT$ 件のユーザー",
     "placeholders": {
-      "matched": {
+      "count": {
         "content": "$1",
-        "example": "3"
-      },
-      "total": {
-        "content": "$2",
-        "example": "20"
+        "example": "12"
       }
     }
   },
-  "manageUsersFilterNoRows": {
-    "message": "表示領域に絞り込み可能なユーザー行がありません（読み込み中か、拡張が注入できないクロスオリジン枠の可能性があります）"
+  "manageUsersSearchTruncated": {
+    "message": "先頭 $COUNT$ 件のみ表示。キーワードを追加して絞り込んでください",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "200"
+      }
+    }
   },
-  "manageUsersFilterCleared": {
-    "message": "このページの読み込み済み行を再表示しました"
+  "manageUsersSearchNoMatch": {
+    "message": "一致するユーザーはいません"
+  },
+  "manageUsersSearchNoSession": {
+    "message": "Salesforce セッションが見つかりません。先にこの組織にログインしてください"
+  },
+  "manageUsersSearchFailed": {
+    "message": "検索に失敗しました：$ERROR$",
+    "placeholders": {
+      "error": {
+        "content": "$1",
+        "example": "INVALID_FIELD"
+      }
+    }
+  },
+  "manageUsersSearchInactive": {
+    "message": "無効"
   }
 }
