@@ -30,17 +30,33 @@ export const USER_SEARCH_FIELDS = [
   'UserRole.Name'
 ]
 
+/** 写入官方列表时尽量覆盖常见列；自定义列无法映射则清空，禁止残留模板用户值 */
 const USER_SELECT_FIELDS = [
   'Id',
   'Name',
+  'FirstName',
+  'LastName',
   'Username',
   'Email',
   'Alias',
   'IsActive',
   'Title',
+  'CompanyName',
   'Department',
+  'Division',
+  'Phone',
+  'MobilePhone',
+  'EmployeeNumber',
+  'FederationIdentifier',
+  'CommunityNickname',
   'Profile.Name',
-  'UserRole.Name'
+  'UserRole.Name',
+  'UserLicense.Name',
+  'LastLoginDate',
+  'LocaleSidKey',
+  'LanguageLocaleKey',
+  'TimeZoneSidKey',
+  'Manager.Name'
 ]
 
 const USER_ID_RE = /^005[a-zA-Z0-9]{12}(?:[a-zA-Z0-9]{3})?$/
@@ -165,6 +181,15 @@ export function buildUserSearchSoql(query, { limit = USER_SEARCH_LIMIT } = {}) {
   )
 }
 
+function formatSfDateTime(value) {
+  const s = String(value ?? '').trim()
+  if (!s) return ''
+  // Salesforce REST 常见 ISO；列表展示取本地可读的日期时间前缀即可
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/)
+  if (m) return `${m[1]} ${m[2]}`
+  return s
+}
+
 /** REST query 结果 → 规范化记录；启用用户排前，同组保持原顺序 */
 export function normalizeUserRecords(records, { limit = USER_SEARCH_LIMIT } = {}) {
   const list = Array.isArray(records) ? records : []
@@ -173,14 +198,29 @@ export function normalizeUserRecords(records, { limit = USER_SEARCH_LIMIT } = {}
     .map((r) => ({
       id: String(r.Id),
       name: r.Name || '',
+      firstName: r.FirstName || '',
+      lastName: r.LastName || '',
       username: r.Username || '',
       email: r.Email || '',
       alias: r.Alias || '',
       isActive: r.IsActive !== false,
       title: r.Title || '',
+      company: r.CompanyName || '',
       department: r.Department || '',
+      division: r.Division || '',
+      phone: r.Phone || '',
+      mobile: r.MobilePhone || '',
+      employeeNumber: r.EmployeeNumber || '',
+      federationId: r.FederationIdentifier || '',
+      nickname: r.CommunityNickname || '',
       profile: r.Profile?.Name || '',
-      role: r.UserRole?.Name || ''
+      role: r.UserRole?.Name || '',
+      license: r.UserLicense?.Name || '',
+      lastLogin: formatSfDateTime(r.LastLoginDate),
+      locale: r.LocaleSidKey || '',
+      language: r.LanguageLocaleKey || '',
+      timeZone: r.TimeZoneSidKey || '',
+      manager: r.Manager?.Name || ''
     }))
   const truncated = users.length > limit
   const kept = users.slice(0, limit)
@@ -393,15 +433,31 @@ export function clearRowVisibility(rows) {
 /** 表头文案 → 可填充字段；无法识别返回 ''（自定义列清空，避免残留模板用户数据） */
 const HEADER_FIELD_RULES = [
   { field: 'action', re: /^(action|actions|操作|動作|アクション)/i },
-  { field: 'name', re: /^(full\s*)?name$|姓名|氏名|名前|全名/i },
-  { field: 'username', re: /user\s*name|用户名|使用者名稱|ユーザ名/i },
+  // First/Last 须排在通用 Name 之前
+  { field: 'firstName', re: /first\s*name|^名$|^名字$/i },
+  { field: 'lastName', re: /last\s*name|^姓$|^姓氏$/i },
+  { field: 'name', re: /^(full\s*)?name$|姓名|氏名|^名前$|全名|フルネーム/i },
+  { field: 'username', re: /user\s*name|用户名|使用者名稱|ユーザ名|使用者名/i },
   { field: 'email', re: /e-?mail|邮件|郵件|メール|电子邮箱|電子郵件/i },
   { field: 'alias', re: /^alias$|别名|別名/i },
-  { field: 'isActive', re: /active|启用|啟用|有効|有效/i },
+  { field: 'isActive', re: /^(active|activated)$|启用|啟用|有効|有效/i },
   { field: 'title', re: /^title$|职称|職稱|タイトル|职务|職務/i },
+  { field: 'company', re: /company|公司|会社|カンパニー|公司名/i },
   { field: 'department', re: /department|部门|部門|部署/i },
+  { field: 'division', re: /division|分部|事業部|ディビジョン/i },
   { field: 'profile', re: /profile|简档|設定檔|プロファイル|配置文件/i },
-  { field: 'role', re: /^(user\s*)?role$|角色|ロール|役割/i }
+  { field: 'role', re: /^(user\s*)?role$|角色|ロール|役割/i },
+  { field: 'license', re: /license|许可|許可|ライセンス/i },
+  { field: 'phone', re: /^phone$|电话|電話|電話番号/i },
+  { field: 'mobile', re: /mobile|手机|手機|携帯|モバイル/i },
+  { field: 'employeeNumber', re: /employee\s*(number|num|no\.?)|员工编号|員工編號|社員番号/i },
+  { field: 'federationId', re: /federation|联合标识|聯合識別|フェデレーション/i },
+  { field: 'nickname', re: /nick\s*name|社区昵称|コミュニティユーザ名|ニックネーム/i },
+  { field: 'lastLogin', re: /last\s*login|上次登录|最后登录|最終ログイン/i },
+  { field: 'locale', re: /^locale$|区域设置|地區設定|ロケール/i },
+  { field: 'language', re: /^language$|语言|語言|言語/i },
+  { field: 'timeZone', re: /time\s*zone|时区|時區|タイムゾーン/i },
+  { field: 'manager', re: /^manager$|经理|マネージャー|上司/i }
 ]
 
 export function mapHeaderToField(headerText) {
@@ -563,17 +619,17 @@ function setCellDisplayValue(cell, value) {
   }
   try {
     const imgs = cell.querySelectorAll?.('img') || []
-    if (imgs.length && (value === '0' || value === '1')) {
+    if (imgs.length && (value === '0' || value === '1' || value === '')) {
       for (const img of imgs) {
         const src = img.getAttribute?.('src') || ''
         if (!src) continue
         if (value === '1') {
           img.setAttribute('src', src.replace(/checkbox_unchecked/i, 'checkbox_checked'))
-        } else {
+        } else if (value === '0') {
           img.setAttribute('src', src.replace(/checkbox_checked/i, 'checkbox_unchecked'))
         }
       }
-      return
+      if (value === '0' || value === '1') return
     }
   } catch {
     /* fall through */
@@ -585,22 +641,99 @@ function setCellDisplayValue(cell, value) {
   }
 }
 
-/**
- * 克隆官方行后：改写 Id，并按列映射填充已知字段；未知列清空文本以免串数据。
- * action 列只改 Id，不改按钮结构。
- */
-export function fillClonedUserRow(row, { templateUserId, user, columnMap } = {}) {
-  if (!row || !user?.id || !templateUserId) return row
-  rewriteUserIdsInElement(row, templateUserId, user.id)
+/** 操作列：代理登录 / 编辑 / 重置密码等，只改 Id 不改结构 */
+export function isLikelyActionCell(cell) {
+  if (!cell) return false
+  try {
+    const anchors = cell.querySelectorAll?.('a[href]') || []
+    for (const a of anchors) {
+      const href = String(a.getAttribute?.('href') || '')
+      if (
+        /servlet\.su|resetPassword|changepassword|UserEdit|\/secur\//i.test(href) ||
+        /\/e(\?|$)/.test(href)
+      ) {
+        return true
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    const text = String(cell.textContent || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (
+      /^(edit(\s*\/\s*login)?|login|重置(密码)?|編集|ログイン|代理ログイン|パスワード)/i.test(
+        text
+      )
+    ) {
+      return true
+    }
+  } catch {
+    /* ignore */
+  }
+  return false
+}
 
-  const fields = Array.isArray(columnMap) ? columnMap : []
+/** 行首勾选框等控件列：保留结构 */
+export function isLikelyControlCell(cell) {
+  if (!cell) return false
+  try {
+    const inputs = cell.querySelectorAll?.('input') || []
+    if (!inputs.length) return false
+    const text = String(cell.textContent || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    return text.length < 2
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 表头列数与 td 不对齐时（常见：行首多一列勾选框），插入空映射对齐。
+ * @param {string[]} columnMap
+ * @param {Element[]} cells
+ */
+export function alignColumnMapToCells(columnMap, cells) {
+  const map = Array.isArray(columnMap) ? [...columnMap] : []
+  const list = Array.isArray(cells) ? cells : []
+  if (!list.length) return map
+  if (isLikelyControlCell(list[0]) && map[0] && map[0] !== '') {
+    map.unshift('')
+  }
+  // 首格是操作、map 却以 name 等数据字段开头时，在前补 action
+  if (
+    !map[0] &&
+    isLikelyActionCell(list[0]) &&
+    !isLikelyControlCell(list[0])
+  ) {
+    map[0] = 'action'
+  } else if (
+    map[0] &&
+    map[0] !== 'action' &&
+    isLikelyActionCell(list[0]) &&
+    !isLikelyControlCell(list[0])
+  ) {
+    map.unshift('action')
+  }
+  return map
+}
+
+function collectRowDataCells(row) {
   let cells = []
   try {
-    cells = [...(row.querySelectorAll?.(':scope > td') || row.querySelectorAll?.('td') || [])]
+    cells = [...(row.querySelectorAll?.(':scope > td') || [])]
   } catch {
     cells = []
   }
-  // 无 :scope 时 querySelectorAll('td') 可能含嵌套；优先直接子 td
+  if (!cells.length) {
+    try {
+      cells = [...(row.querySelectorAll?.('td') || [])]
+    } catch {
+      cells = []
+    }
+  }
   if (!cells.length) {
     try {
       cells = [...(row.children || [])].filter((c) => c && c.tagName === 'TD')
@@ -608,28 +741,43 @@ export function fillClonedUserRow(row, { templateUserId, user, columnMap } = {})
       cells = []
     }
   }
+  return cells
+}
+
+/**
+ * 克隆官方行后：改写 Id，并按列映射用该用户真实 SOQL 字段填充。
+ * 无法可靠映射的列必须清空（禁止残留模板行上他人姓名/邮箱/简档等）。
+ * action / 控件列只改 Id，保留官方操作入口结构。
+ */
+export function fillClonedUserRow(row, { templateUserId, user, columnMap } = {}) {
+  if (!row || !user?.id || !templateUserId) return row
+  rewriteUserIdsInElement(row, templateUserId, user.id)
+
+  const cells = collectRowDataCells(row)
+  const fields = alignColumnMapToCells(columnMap, cells)
 
   for (let i = 0; i < cells.length; i++) {
     const field = fields[i] || ''
     const cell = cells[i]
+    if (field === 'action' || (!field && isLikelyActionCell(cell))) continue
+    if (!field && isLikelyControlCell(cell)) continue
     if (!field) {
-      // 无表头映射：保留改写 Id 后的内容（可能是操作列或自定义列）
+      // 自定义/未识别列：清空展示，勿留下模板用户的值
+      setCellDisplayValue(cell, '')
       continue
     }
-    if (field === 'action') continue
     const value = userFieldValue(user, field)
     setCellDisplayValue(cell, value)
   }
 
   // 姓名链接：若有详情路径则指向 Setup 用户详情
   try {
-    const nameIdx = fields.indexOf('name')
+    const nameIdx = fields.findIndex((f) => f === 'name' || f === 'firstName' || f === 'lastName')
     const nameCell = nameIdx >= 0 ? cells[nameIdx] : null
     const anchor = nameCell?.querySelector?.('a[href]')
     if (anchor) {
       const detail = buildUserDetailPath(user.id)
       if (detail) {
-        // 经典列表常用 /005…；保留相对路径更贴近官方
         const classic = `/${user.id}`
         const href = anchor.getAttribute('href') || ''
         if (/\/lightning\/setup\/ManageUsers/i.test(href)) {

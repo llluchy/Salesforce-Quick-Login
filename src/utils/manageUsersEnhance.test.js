@@ -27,6 +27,8 @@ import {
   fillClonedUserRow,
   applyUsersListReplacement,
   clearUsersListReplacement,
+  isLikelyActionCell,
+  alignColumnMapToCells,
   USER_SEARCH_FIELDS,
   USER_SEARCH_MAX_TOKENS,
   MANAGE_USERS_ROW_FLAG,
@@ -101,7 +103,8 @@ describe('buildUserSearchSoql', () => {
 
   it('ORs every field per token and ANDs tokens, without IsActive filter', () => {
     const soql = buildUserSearchSoql('alice admin', { limit: 50 })
-    assert.match(soql, /^SELECT Id, Name, Username, Email/)
+    assert.match(soql, /^SELECT Id, Name, FirstName, LastName, Username, Email/)
+    assert.match(soql, /Profile\.Name, UserRole\.Name, UserLicense\.Name/)
     assert.match(soql, /FROM User WHERE \(/)
     assert.match(soql, /\) AND \(/)
     for (const f of USER_SEARCH_FIELDS) {
@@ -131,7 +134,19 @@ describe('normalizeUserRecords', () => {
   it('maps fields, puts active first and reports truncation', () => {
     const records = [
       { Id: '0051', Name: 'Zed', IsActive: false, Profile: { Name: 'Std' } },
-      { Id: '0052', Name: 'Amy', Username: 'amy@x', IsActive: true, UserRole: { Name: 'CEO' } },
+      {
+        Id: '0052',
+        Name: 'Amy',
+        FirstName: 'Amy',
+        LastName: 'Lee',
+        Username: 'amy@x',
+        IsActive: true,
+        CompanyName: 'Acme',
+        UserRole: { Name: 'CEO' },
+        UserLicense: { Name: 'Salesforce' },
+        LastLoginDate: '2026-12-01T08:30:00.000+0000',
+        Manager: { Name: 'Boss' }
+      },
       { Id: '0053', Name: 'Bob', IsActive: true }
     ]
     const { users, truncated } = normalizeUserRecords(records, { limit: 2 })
@@ -141,6 +156,12 @@ describe('normalizeUserRecords', () => {
       ['0052', '0051']
     )
     assert.equal(users[0].role, 'CEO')
+    assert.equal(users[0].firstName, 'Amy')
+    assert.equal(users[0].lastName, 'Lee')
+    assert.equal(users[0].company, 'Acme')
+    assert.equal(users[0].license, 'Salesforce')
+    assert.equal(users[0].lastLogin, '2026-12-01 08:30')
+    assert.equal(users[0].manager, 'Boss')
     assert.equal(users[1].profile, 'Std')
     assert.equal(users[1].isActive, false)
   })
@@ -341,18 +362,29 @@ describe('header / field helpers for official row fill', () => {
   it('maps localized headers to fields', () => {
     assert.equal(mapHeaderToField('Full Name'), 'name')
     assert.equal(mapHeaderToField('姓名'), 'name')
+    assert.equal(mapHeaderToField('First Name'), 'firstName')
+    assert.equal(mapHeaderToField('Last Name'), 'lastName')
     assert.equal(mapHeaderToField('Username'), 'username')
     assert.equal(mapHeaderToField('用户名'), 'username')
     assert.equal(mapHeaderToField('Email'), 'email')
     assert.equal(mapHeaderToField('操作'), 'action')
     assert.equal(mapHeaderToField('Action'), 'action')
+    assert.equal(mapHeaderToField('Profile'), 'profile')
+    assert.equal(mapHeaderToField('简档'), 'profile')
+    assert.equal(mapHeaderToField('Company'), 'company')
+    assert.equal(mapHeaderToField('User License'), 'license')
+    assert.equal(mapHeaderToField('Last Login'), 'lastLogin')
     assert.equal(mapHeaderToField('Custom Col'), '')
+    // Active 不误伤 Inactive 整词以外的列名时仍按列头精确匹配
+    assert.equal(mapHeaderToField('Active'), 'isActive')
+    assert.equal(mapHeaderToField('Inactive Flag'), '')
   })
 
   it('reads user field values including active flag', () => {
     assert.equal(userFieldValue({ name: 'A', isActive: true }, 'name'), 'A')
     assert.equal(userFieldValue({ isActive: false }, 'isActive'), '0')
     assert.equal(userFieldValue({ isActive: true }, 'isActive'), '1')
+    assert.equal(userFieldValue({ company: 'Acme' }, 'company'), 'Acme')
     assert.equal(userFieldValue(null, 'name'), '')
   })
 
@@ -499,7 +531,7 @@ describe('fillClonedUserRow and list replacement', () => {
     const table = mkEl('table')
     const thead = mkEl('thead')
     const headRow = mkEl('tr')
-    for (const label of ['Action', 'Full Name', 'Username', 'Email']) {
+    for (const label of ['Action', 'Full Name', 'Username', 'Email', 'Custom Col']) {
       const th = mkEl('th', { textContent: label })
       headRow.appendChild(th)
     }
@@ -524,17 +556,14 @@ describe('fillClonedUserRow and list replacement', () => {
     nameTd.appendChild(nameA)
     const userTd = mkEl('td', { textContent: 'alice@x' })
     const emailTd = mkEl('td', { textContent: 'alice@x.com' })
+    const customTd = mkEl('td', { textContent: 'Alice-Only-Custom' })
     row.appendChild(action)
     row.appendChild(nameTd)
     row.appendChild(userTd)
     row.appendChild(emailTd)
-    // isFilterableTableRow needs querySelector('th'), querySelectorAll('td'), closest('thead')
-    row.querySelector = (sel) => {
-      if (sel === 'th') return null
-      return mkEl.prototype ? null : null
-    }
+    row.appendChild(customTd)
     // patch row methods used by isFilterableTableRow / extractUserIdFromRow
-    const rowCells = [action, nameTd, userTd, emailTd]
+    const rowCells = [action, nameTd, userTd, emailTd, customTd]
     row.querySelector = (sel) => {
       if (sel === 'th') return null
       if (sel === 'a[href]' || sel === 'a') return nameA
@@ -556,16 +585,16 @@ describe('fillClonedUserRow and list replacement', () => {
     }
     Object.defineProperty(row, 'textContent', {
       get() {
-        return 'Login Alice alice@x alice@x.com'
+        return 'Login Alice alice@x alice@x.com Alice-Only-Custom'
       },
       configurable: true
     })
     tbody.appendChild(row)
     table.appendChild(tbody)
-    return { table, tbody, row, login, nameA, userTd, emailTd }
+    return { table, tbody, row, login, nameA, userTd, emailTd, customTd, action }
   }
 
-  it('fillClonedUserRow rewrites login href and fills known columns', () => {
+  it('fillClonedUserRow rewrites login href and fills known columns from SOQL user', () => {
     const { row } = buildClassicUsersTable()
     const clone = row.cloneNode(true)
     const filled = fillClonedUserRow(clone, {
@@ -577,24 +606,62 @@ describe('fillClonedUserRow and list replacement', () => {
         email: 'bob@x.com',
         isActive: true
       },
-      columnMap: ['action', 'name', 'username', 'email']
+      columnMap: ['action', 'name', 'username', 'email', '']
     })
     assert.equal(filled.getAttribute(MANAGE_USERS_SYNTH_FLAG), '1')
     assert.equal(filled.getAttribute('data-row-key-value'), '005000000000099BBB')
+    const cells = filled.querySelectorAll(':scope > td')
+    assert.equal(cells[1].querySelector('a').textContent, 'Bob')
+    assert.equal(cells[2].textContent, 'bob@x')
+    assert.equal(cells[3].textContent, 'bob@x.com')
+    // 自定义列不得残留模板用户 Alice 的值
+    assert.equal(cells[4].textContent, '')
+    assert.ok(isLikelyActionCell(cells[0]))
     const hrefs = filled.querySelectorAll('a[href]').map((a) => a.getAttribute('href') || '')
     assert.ok(
       hrefs.some((h) => /005000000000099/.test(h)),
       `expected rewritten login/detail href, got ${JSON.stringify(hrefs)}`
     )
+    assert.ok(!hrefs.some((h) => /005000000000001/.test(h)))
   })
 
-  it('applyUsersListReplacement hides originals and appends synth rows', () => {
+  it('clears unmapped cells when columnMap is empty (no frankenstein template data)', () => {
+    const { row } = buildClassicUsersTable()
+    const clone = row.cloneNode(true)
+    fillClonedUserRow(clone, {
+      templateUserId: '005000000000001AAA',
+      user: { id: '005000000000099BBB', name: 'Bob', username: 'bob@x', email: 'bob@x.com' },
+      columnMap: []
+    })
+    const cells = clone.querySelectorAll(':scope > td')
+    // 操作列保留登录入口（仅改 Id）
+    assert.ok(isLikelyActionCell(cells[0]))
+    assert.match(cells[0].querySelector('a').getAttribute('href') || '', /005000000000099/)
+    // 无表头映射时姓名/用户名/邮箱/自定义一律清空，禁止 Alice 残留
+    assert.equal(cells[1].querySelector('a').textContent, '')
+    assert.equal(cells[2].textContent, '')
+    assert.equal(cells[3].textContent, '')
+    assert.equal(cells[4].textContent, '')
+    assert.ok(!String(cells[1].querySelector('a').textContent || '').includes('Alice'))
+  })
+
+  it('alignColumnMapToCells inserts action when first cell is actions', () => {
+    const action = mkEl('td')
+    const login = mkEl('a', {
+      attrs: { href: '/servlet/servlet.su?suorgadminid=005xxx' },
+      textContent: 'Login'
+    })
+    action.appendChild(login)
+    const nameTd = mkEl('td', { textContent: 'X' })
+    const aligned = alignColumnMapToCells(['name', 'username'], [action, nameTd])
+    assert.deepEqual(aligned, ['action', 'name', 'username'])
+  })
+
+  it('applyUsersListReplacement hides originals and appends synth rows with real fields', () => {
     const { table, tbody, row } = buildClassicUsersTable()
-    // collectFilterableRows walks children; ensure row looks filterable
     const root = mkEl('div')
     root.appendChild(table)
 
-    // Monkey-patch collect path: row must survive isFilterableTableRow
     assert.equal(row.tagName, 'TR')
     assert.equal(row.closest('thead'), null)
     assert.ok(row.querySelectorAll('td').length >= 2)
@@ -610,6 +677,12 @@ describe('fillClonedUserRow and list replacement', () => {
     assert.equal(row.style.display, 'none')
     const synth = [...tbody.children].filter((c) => c.getAttribute(MANAGE_USERS_SYNTH_FLAG) === '1')
     assert.equal(synth.length, 2)
+    const firstCells = synth[0].querySelectorAll(':scope > td')
+    assert.equal(firstCells[1].querySelector('a').textContent, 'Bob')
+    assert.equal(firstCells[2].textContent, 'bob@x')
+    assert.equal(firstCells[3].textContent, 'bob@x.com')
+    assert.equal(firstCells[4].textContent, '')
+    assert.ok(!String(firstCells[1].querySelector('a').textContent || '').includes('Alice'))
 
     const r2 = clearUsersListReplacement(root)
     assert.equal(r2.mode, 'cleared')
