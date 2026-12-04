@@ -159,10 +159,10 @@
     "message": "Clear"
   },
   "manageUsersFilterHint": {
-    "message": "Search all org users; results filter the official list (login-as etc. still work)"
+    "message": "Search all org users; matches appear in the official list (login-as etc. still work)"
   },
   "manageUsersFilterNoRows": {
-    "message": "No filterable user rows in the visible area (list may still be loading)"
+    "message": "Official user list not found yet (it may still be loading)"
   },
   "manageUsersSearchLoading": {
     "message": "Searching…"
@@ -181,7 +181,7 @@
     }
   },
   "manageUsersSearchAppliedTruncated": {
-    "message": "At least $ORG$ in org (truncated); $VISIBLE$ on the official list — add keywords",
+    "message": "At least $ORG$ in org (truncated); $VISIBLE$ shown on the official list — add keywords",
     "placeholders": {
       "org": {
         "content": "$1",
@@ -194,7 +194,7 @@
     }
   },
   "manageUsersSearchNoneOnPage": {
-    "message": "$COUNT$ match(es) in org, none on this official list page (auto-filters after paging)",
+    "message": "$COUNT$ match(es) in org, but could not update the official list",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -203,7 +203,7 @@
     }
   },
   "manageUsersSearchNoOfficialRows": {
-    "message": "$COUNT$ match(es) in org, but no filterable official list rows found",
+    "message": "$COUNT$ match(es) in org, but no official list rows available to render",
     "placeholders": {
       "count": {
         "content": "$1",

@@ -1,21 +1,19 @@
 /**
- * ManageUsers Setup：浮动检索框 + 全组织 SOQL 融合查询，结果落到官方列表（按 Id 隐藏非命中行）。
- * 顶层挂 Shadow 面板并发检索；子帧收消息筛官方 DOM，保留代理登录/重置密码等行操作。
- * 顶层不改壳层表格 DOM，避免 SPA 重建摘掉通用浮动栏。
+ * ManageUsers Setup：浮动检索框 + 全组织 SOQL 融合查询。
+ * 命中后在官方表格容器内用官方行结构渲染结果（克隆行并改写 Id/单元格），
+ * 保留代理登录/重置密码等入口；顶层不改壳层表格 DOM。
  */
 import {
   MANAGE_USERS_HOST_ID,
   MANAGE_USERS_MSG_SOURCE,
-  applyRowVisibilityByIds,
+  applyUsersListReplacement,
   buildFilterResultMessage,
-  buildIdFilterMessage,
-  collectFilterableRows,
+  buildUsersReplaceMessage,
   isManageUsersFilterResultMessage,
-  isManageUsersIdFilterMessage,
   isManageUsersPath,
+  isManageUsersUsersReplaceMessage,
   isSalesforceHost,
-  shouldFilterDocumentInFrame,
-  userIdsToKeySet
+  shouldFilterDocumentInFrame
 } from '../utils/manageUsersEnhance.js'
 
 ;(function manageUsersEnhance() {
@@ -26,8 +24,8 @@ import {
 
   const isTop = window === window.top
   const SEARCH_DEBOUNCE_MS = 400
-  const AGGREGATE_WAIT_MS = 400
-  const MUTATION_REAPPLY_MS = 250
+  const AGGREGATE_WAIT_MS = 450
+  const MUTATION_REAPPLY_MS = 280
 
   let lastPath = ''
   let panelHost = null
@@ -37,7 +35,7 @@ import {
   let searchSeq = 0
   let debounceTimer = null
 
-  // 顶层聚合子帧筛选结果
+  // 顶层聚合子帧结果
   let pendingRequestId = ''
   let lastHandledRequestId = ''
   let aggregate = null
@@ -45,11 +43,13 @@ import {
   let lastOrgMatchCount = 0
   let lastTruncated = false
 
-  // 子帧：当前生效的 Id 筛选 + MutationObserver
-  let activeIdKeys = null // Set|null；null = 无筛选
+  // 子帧：当前生效的用户替换 + MutationObserver
+  let activeUsers = null // object[]|null；null = 无替换
   let activeFilterRequestId = ''
   let mutationObserver = null
   let mutationTimer = null
+  let applyingReplacement = false
+  let suppressMutationUntil = 0
 
   function t(key, substitutions) {
     try {
@@ -107,16 +107,21 @@ import {
     }
   }
 
-  function applyLocalIdFilter(ids) {
+  function applyLocalUsersReplace(users) {
     if (!shouldFilterDocumentInFrame(isTop)) {
-      return { matched: 0, hidden: 0, total: 0, unknown: 0 }
+      return { matched: 0, hidden: 0, total: 0, unknown: 0, mode: 'none' }
     }
     const root = document.documentElement || document.body
-    if (!root) return { matched: 0, hidden: 0, total: 0, unknown: 0 }
-    const rows = collectFilterableRows(root)
-    const keys = ids == null ? null : userIdsToKeySet(ids.map((id) => ({ id })))
-    activeIdKeys = keys
-    return applyRowVisibilityByIds(rows, keys)
+    if (!root) return { matched: 0, hidden: 0, total: 0, unknown: 0, mode: 'none' }
+    applyingReplacement = true
+    // 替换会改 DOM，短时抑制 MutationObserver，避免删插合成行死循环
+    suppressMutationUntil = Date.now() + MUTATION_REAPPLY_MS + 120
+    try {
+      activeUsers = users == null ? null : users
+      return applyUsersListReplacement(root, users)
+    } finally {
+      applyingReplacement = false
+    }
   }
 
   function reportResult(requestId, stats) {
@@ -126,6 +131,7 @@ import {
       hidden: stats.hidden,
       total: stats.total,
       unknown: stats.unknown,
+      mode: stats.mode,
       frameHref: (() => {
         try {
           return String(location.href || '')
@@ -139,7 +145,7 @@ import {
         window.top.postMessage(payload, '*')
       }
     } catch {
-      /* 跨域顶层不可写时忽略；本帧筛选已完成 */
+      /* 跨域顶层不可写时忽略；本帧替换已完成 */
     }
     return payload
   }
@@ -149,13 +155,14 @@ import {
     const root = document.documentElement || document.body
     if (!root || typeof MutationObserver !== 'function') return
     mutationObserver = new MutationObserver(() => {
-      if (!(activeIdKeys instanceof Set)) return
+      if (applyingReplacement || Date.now() < suppressMutationUntil) return
+      if (!Array.isArray(activeUsers) || !activeUsers.length) return
       if (mutationTimer) clearTimeout(mutationTimer)
       mutationTimer = setTimeout(() => {
         mutationTimer = null
-        if (!(activeIdKeys instanceof Set)) return
-        const rows = collectFilterableRows(document.documentElement || document.body)
-        const stats = applyRowVisibilityByIds(rows, activeIdKeys)
+        if (applyingReplacement || Date.now() < suppressMutationUntil) return
+        if (!Array.isArray(activeUsers) || !activeUsers.length) return
+        const stats = applyLocalUsersReplace(activeUsers)
         if (activeFilterRequestId) reportResult(activeFilterRequestId, stats)
       }, MUTATION_REAPPLY_MS)
     })
@@ -166,8 +173,8 @@ import {
     }
   }
 
-  function onIdFilterMessage(data) {
-    if (!isManageUsersIdFilterMessage(data)) return
+  function onUsersReplaceMessage(data) {
+    if (!isManageUsersUsersReplaceMessage(data)) return
     if (data.requestId && data.requestId === lastHandledRequestId) return
     if (data.requestId) lastHandledRequestId = data.requestId
 
@@ -177,7 +184,7 @@ import {
     }
 
     activeFilterRequestId = data.requestId || ''
-    const stats = applyLocalIdFilter(data.ids)
+    const stats = applyLocalUsersReplace(data.users)
     reportResult(data.requestId, stats)
     ensureMutationObserver()
     relayToChildFrames(data)
@@ -188,59 +195,60 @@ import {
     aggregate.matched += Number(data.matched) || 0
     aggregate.hidden += Number(data.hidden) || 0
     aggregate.total += Number(data.total) || 0
+    if (data.mode === 'replaced') aggregate.replaced = true
     aggregate.replies += 1
     renderStatusFromAggregate()
   }
 
   function renderStatusFromAggregate() {
     if (!statusEl || !aggregate) return
-    if (aggregate.total <= 0) {
-      if (lastOrgMatchCount > 0) {
-        setStatus(t('manageUsersSearchNoOfficialRows', [String(lastOrgMatchCount)]))
-      } else {
-        setStatus(t('manageUsersFilterNoRows'))
-      }
-      return
-    }
     if (lastOrgMatchCount <= 0) {
       setStatus(t('manageUsersSearchNoMatch'))
       return
     }
-    if (aggregate.matched <= 0) {
-      setStatus(t('manageUsersSearchNoneOnPage', [String(lastOrgMatchCount)]))
+    if (aggregate.total <= 0 && !aggregate.replaced) {
+      setStatus(t('manageUsersSearchNoOfficialRows', [String(lastOrgMatchCount)]))
       return
     }
+    if (aggregate.matched <= 0 && !aggregate.replaced) {
+      setStatus(t('manageUsersSearchNoOfficialRows', [String(lastOrgMatchCount)]))
+      return
+    }
+    const shown = Math.max(aggregate.matched, 0)
     if (lastTruncated) {
       setStatus(
         t('manageUsersSearchAppliedTruncated', [
           String(lastOrgMatchCount),
-          String(aggregate.matched)
+          String(shown || lastOrgMatchCount)
         ])
       )
       return
     }
     setStatus(
-      t('manageUsersSearchApplied', [String(lastOrgMatchCount), String(aggregate.matched)])
+      t('manageUsersSearchApplied', [
+        String(lastOrgMatchCount),
+        String(shown || lastOrgMatchCount)
+      ])
     )
   }
 
-  function broadcastIdFilter(ids, requestId) {
+  function broadcastUsersReplace(users, requestId) {
     pendingRequestId = requestId
-    aggregate = { matched: 0, hidden: 0, total: 0, replies: 0 }
+    aggregate = { matched: 0, hidden: 0, total: 0, replies: 0, replaced: false }
     if (aggregateTimer) clearTimeout(aggregateTimer)
     lastHandledRequestId = ''
-    const message = buildIdFilterMessage({ ids, requestId })
-    onIdFilterMessage(message)
+    const message = buildUsersReplaceMessage({ users, requestId })
+    onUsersReplaceMessage(message)
     aggregateTimer = setTimeout(() => {
       renderStatusFromAggregate()
     }, AGGREGATE_WAIT_MS)
   }
 
-  function clearOfficialFilterQuietly() {
+  function clearOfficialReplaceQuietly() {
     lastOrgMatchCount = 0
     lastTruncated = false
     const requestId = `clear_${Date.now()}`
-    broadcastIdFilter(null, requestId)
+    broadcastUsersReplace(null, requestId)
   }
 
   async function runSearch(query) {
@@ -251,7 +259,7 @@ import {
     const seq = ++searchSeq
     const q = String(query || '').trim()
     if (!q) {
-      clearOfficialFilterQuietly()
+      clearOfficialReplaceQuietly()
       setStatus(t('manageUsersSearchCleared'))
       return
     }
@@ -259,7 +267,7 @@ import {
     const res = await sendMsg({ action: 'sfSearchUsers', hostname: location.hostname, query: q })
     if (seq !== searchSeq) return
     if (!res?.success) {
-      clearOfficialFilterQuietly()
+      clearOfficialReplaceQuietly()
       setStatus(errorText(res))
       return
     }
@@ -268,13 +276,12 @@ import {
     lastTruncated = !!res.truncated
     if (!users.length) {
       // 无命中：恢复官方列表，勿把整表藏空
-      broadcastIdFilter(null, `empty_${Date.now()}`)
+      broadcastUsersReplace(null, `empty_${Date.now()}`)
       setStatus(t('manageUsersSearchNoMatch'))
       return
     }
-    const ids = users.map((u) => u.id).filter(Boolean)
     const requestId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-    broadcastIdFilter(ids, requestId)
+    broadcastUsersReplace(users, requestId)
   }
 
   function scheduleSearch(query) {
@@ -323,7 +330,7 @@ import {
     debounceTimer = null
     if (aggregateTimer) clearTimeout(aggregateTimer)
     aggregateTimer = null
-    clearOfficialFilterQuietly()
+    clearOfficialReplaceQuietly()
     panelHost = null
     statusEl = null
     inputEl = null
@@ -569,8 +576,8 @@ import {
   window.addEventListener('message', (event) => {
     const data = event.data
     if (!data || data.source !== MANAGE_USERS_MSG_SOURCE) return
-    if (isManageUsersIdFilterMessage(data)) {
-      onIdFilterMessage(data)
+    if (isManageUsersUsersReplaceMessage(data)) {
+      onUsersReplaceMessage(data)
       return
     }
     if (isTop && isManageUsersFilterResultMessage(data)) {
@@ -578,7 +585,6 @@ import {
     }
   })
 
-  // 子帧：只负责收消息做官方列表筛选；顶层额外做路由挂卸与 SOQL 检索
   if (isTop) {
     syncRoute()
     setInterval(syncRoute, 800)

@@ -19,9 +19,19 @@ import {
   isExtensionOverlayHost,
   collectFilterableRows,
   shouldFilterDocumentInFrame,
+  mapHeaderToField,
+  userFieldValue,
+  rewriteUserIdsInText,
+  buildUsersReplaceMessage,
+  isManageUsersUsersReplaceMessage,
+  fillClonedUserRow,
+  applyUsersListReplacement,
+  clearUsersListReplacement,
   USER_SEARCH_FIELDS,
   USER_SEARCH_MAX_TOKENS,
   MANAGE_USERS_ROW_FLAG,
+  MANAGE_USERS_SYNTH_FLAG,
+  MANAGE_USERS_ORIG_FLAG,
   MANAGE_USERS_HOST_ID,
   TOOL_FLOAT_RAIL_HOST_ID
 } from './manageUsersEnhance.js'
@@ -324,5 +334,290 @@ describe('extension overlay host skip', () => {
     const rows = collectFilterableRows(root)
     assert.equal(rows.length, 1)
     assert.equal(rows[0], pageRow)
+  })
+})
+
+describe('header / field helpers for official row fill', () => {
+  it('maps localized headers to fields', () => {
+    assert.equal(mapHeaderToField('Full Name'), 'name')
+    assert.equal(mapHeaderToField('姓名'), 'name')
+    assert.equal(mapHeaderToField('Username'), 'username')
+    assert.equal(mapHeaderToField('用户名'), 'username')
+    assert.equal(mapHeaderToField('Email'), 'email')
+    assert.equal(mapHeaderToField('操作'), 'action')
+    assert.equal(mapHeaderToField('Action'), 'action')
+    assert.equal(mapHeaderToField('Custom Col'), '')
+  })
+
+  it('reads user field values including active flag', () => {
+    assert.equal(userFieldValue({ name: 'A', isActive: true }, 'name'), 'A')
+    assert.equal(userFieldValue({ isActive: false }, 'isActive'), '0')
+    assert.equal(userFieldValue({ isActive: true }, 'isActive'), '1')
+    assert.equal(userFieldValue(null, 'name'), '')
+  })
+
+  it('rewrites 15/18 user ids in urls and attributes', () => {
+    const from = '005000000000001AAA'
+    const to = '005000000000099BBB'
+    assert.equal(
+      rewriteUserIdsInText(`/servlet/servlet.su?suorgadminid=${from}&retURL=/${from}`, from, to),
+      `/servlet/servlet.su?suorgadminid=${to}&retURL=/${to}`
+    )
+    // 仅 15 位模板
+    assert.equal(
+      rewriteUserIdsInText(`/005000000000001/e`, '005000000000001', '005000000000099'),
+      '/005000000000099/e'
+    )
+  })
+})
+
+describe('users replace messages', () => {
+  it('builds and detects replaceByUsers messages', () => {
+    const msg = buildUsersReplaceMessage({
+      users: [{ id: '0051', name: 'A' }],
+      requestId: 'r1'
+    })
+    assert.equal(isManageUsersUsersReplaceMessage(msg), true)
+    assert.equal(msg.users[0].id, '0051')
+    assert.equal(buildUsersReplaceMessage({ users: null }).users, null)
+    assert.equal(isManageUsersUsersReplaceMessage({ source: 'other' }), false)
+  })
+})
+
+describe('fillClonedUserRow and list replacement', () => {
+  function styleBag() {
+    const state = { display: '' }
+    return {
+      removeProperty(k) {
+        if (k === 'display') state.display = ''
+      },
+      set display(v) {
+        state.display = v
+      },
+      get display() {
+        return state.display
+      },
+      _state: state
+    }
+  }
+
+  function mkEl(tag, opts = {}) {
+    const attrs = new Map(Object.entries(opts.attrs || {}))
+    const children = []
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      children,
+      parentNode: null,
+      parentElement: null,
+      shadowRoot: null,
+      style: styleBag(),
+      textContent: opts.textContent || '',
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null
+      },
+      setAttribute(name, value) {
+        attrs.set(name, String(value))
+      },
+      removeAttribute(name) {
+        attrs.delete(name)
+      },
+      appendChild(child) {
+        children.push(child)
+        child.parentNode = el
+        child.parentElement = el
+        return child
+      },
+      remove() {
+        if (!this.parentNode) return
+        const list = this.parentNode.children
+        const idx = list.indexOf(this)
+        if (idx >= 0) list.splice(idx, 1)
+        this.parentNode = null
+        this.parentElement = null
+      },
+      cloneNode() {
+        const cloned = mkEl(tag, {
+          textContent: this.textContent,
+          attrs: Object.fromEntries(attrs)
+        })
+        for (const child of children) {
+          cloned.appendChild(child.cloneNode(true))
+        }
+        return cloned
+      },
+      querySelector(sel) {
+        const all = this.querySelectorAll(sel)
+        return all[0] || null
+      },
+      querySelectorAll(sel) {
+        const out = []
+        const visit = (node) => {
+          if (!node || node.nodeType !== 1) return
+          if (sel === 'a' || sel === 'a[href]') {
+            if (node.tagName === 'A') out.push(node)
+          } else if (sel === 'td') {
+            if (node.tagName === 'TD') out.push(node)
+          } else if (sel === ':scope > td') {
+            /* handled via children filter in fill */
+          } else if (sel === 'th,td') {
+            if (node.tagName === 'TH' || node.tagName === 'TD') out.push(node)
+          } else if (sel === 'thead') {
+            if (node.tagName === 'THEAD') out.push(node)
+          } else if (sel === 'tr') {
+            if (node.tagName === 'TR') out.push(node)
+          } else if (sel === 'th') {
+            if (node.tagName === 'TH') out.push(node)
+          } else if (sel === 'tbody') {
+            if (node.tagName === 'TBODY') out.push(node)
+          } else if (sel === 'img') {
+            if (node.tagName === 'IMG') out.push(node)
+          }
+          for (const c of node.children || []) visit(c)
+        }
+        if (sel === ':scope > td') {
+          return children.filter((c) => c.tagName === 'TD')
+        }
+        for (const c of children) visit(c)
+        return out
+      },
+      closest(sel) {
+        let n = el
+        while (n) {
+          if (sel === 'table' && n.tagName === 'TABLE') return n
+          if (sel === 'thead' && n.tagName === 'THEAD') return n
+          n = n.parentElement
+        }
+        return null
+      },
+      _attrs: attrs
+    }
+    return el
+  }
+
+  function buildClassicUsersTable() {
+    const table = mkEl('table')
+    const thead = mkEl('thead')
+    const headRow = mkEl('tr')
+    for (const label of ['Action', 'Full Name', 'Username', 'Email']) {
+      const th = mkEl('th', { textContent: label })
+      headRow.appendChild(th)
+    }
+    thead.appendChild(headRow)
+    table.appendChild(thead)
+
+    const tbody = mkEl('tbody')
+    const row = mkEl('tr', { attrs: { 'data-row-key-value': '005000000000001AAA' } })
+    const action = mkEl('td')
+    const login = mkEl('a', {
+      attrs: {
+        href: '/servlet/servlet.su?suorgadminid=005000000000001AAA&retURL=%2F005'
+      },
+      textContent: 'Login'
+    })
+    action.appendChild(login)
+    const nameTd = mkEl('td')
+    const nameA = mkEl('a', {
+      attrs: { href: '/005000000000001AAA' },
+      textContent: 'Alice'
+    })
+    nameTd.appendChild(nameA)
+    const userTd = mkEl('td', { textContent: 'alice@x' })
+    const emailTd = mkEl('td', { textContent: 'alice@x.com' })
+    row.appendChild(action)
+    row.appendChild(nameTd)
+    row.appendChild(userTd)
+    row.appendChild(emailTd)
+    // isFilterableTableRow needs querySelector('th'), querySelectorAll('td'), closest('thead')
+    row.querySelector = (sel) => {
+      if (sel === 'th') return null
+      return mkEl.prototype ? null : null
+    }
+    // patch row methods used by isFilterableTableRow / extractUserIdFromRow
+    const rowCells = [action, nameTd, userTd, emailTd]
+    row.querySelector = (sel) => {
+      if (sel === 'th') return null
+      if (sel === 'a[href]' || sel === 'a') return nameA
+      if (sel === '[data-row-key-value],[data-recordid],[data-record-id],[data-id],[data-seid]') {
+        return row
+      }
+      return null
+    }
+    row.querySelectorAll = (sel) => {
+      if (sel === 'td' || sel === ':scope > td') return rowCells
+      if (sel === 'a[href]') return [login, nameA]
+      if (sel === 'img') return []
+      return []
+    }
+    row.closest = (sel) => {
+      if (sel === 'thead') return null
+      if (sel === 'table') return table
+      return null
+    }
+    Object.defineProperty(row, 'textContent', {
+      get() {
+        return 'Login Alice alice@x alice@x.com'
+      },
+      configurable: true
+    })
+    tbody.appendChild(row)
+    table.appendChild(tbody)
+    return { table, tbody, row, login, nameA, userTd, emailTd }
+  }
+
+  it('fillClonedUserRow rewrites login href and fills known columns', () => {
+    const { row } = buildClassicUsersTable()
+    const clone = row.cloneNode(true)
+    const filled = fillClonedUserRow(clone, {
+      templateUserId: '005000000000001AAA',
+      user: {
+        id: '005000000000099BBB',
+        name: 'Bob',
+        username: 'bob@x',
+        email: 'bob@x.com',
+        isActive: true
+      },
+      columnMap: ['action', 'name', 'username', 'email']
+    })
+    assert.equal(filled.getAttribute(MANAGE_USERS_SYNTH_FLAG), '1')
+    assert.equal(filled.getAttribute('data-row-key-value'), '005000000000099BBB')
+    const hrefs = filled.querySelectorAll('a[href]').map((a) => a.getAttribute('href') || '')
+    assert.ok(
+      hrefs.some((h) => /005000000000099/.test(h)),
+      `expected rewritten login/detail href, got ${JSON.stringify(hrefs)}`
+    )
+  })
+
+  it('applyUsersListReplacement hides originals and appends synth rows', () => {
+    const { table, tbody, row } = buildClassicUsersTable()
+    // collectFilterableRows walks children; ensure row looks filterable
+    const root = mkEl('div')
+    root.appendChild(table)
+
+    // Monkey-patch collect path: row must survive isFilterableTableRow
+    assert.equal(row.tagName, 'TR')
+    assert.equal(row.closest('thead'), null)
+    assert.ok(row.querySelectorAll('td').length >= 2)
+
+    const users = [
+      { id: '005000000000099BBB', name: 'Bob', username: 'bob@x', email: 'bob@x.com', isActive: true },
+      { id: '005000000000088CCC', name: 'Cara', username: 'cara@x', email: 'cara@x.com', isActive: true }
+    ]
+    const r1 = applyUsersListReplacement(root, users)
+    assert.equal(r1.mode, 'replaced')
+    assert.equal(r1.matched, 2)
+    assert.equal(row.getAttribute(MANAGE_USERS_ORIG_FLAG), '1')
+    assert.equal(row.style.display, 'none')
+    const synth = [...tbody.children].filter((c) => c.getAttribute(MANAGE_USERS_SYNTH_FLAG) === '1')
+    assert.equal(synth.length, 2)
+
+    const r2 = clearUsersListReplacement(root)
+    assert.equal(r2.mode, 'cleared')
+    assert.equal(row.getAttribute(MANAGE_USERS_ORIG_FLAG), null)
+    assert.equal(row.style.display, '')
+    assert.equal(
+      [...tbody.children].filter((c) => c.getAttribute(MANAGE_USERS_SYNTH_FLAG) === '1').length,
+      0
+    )
   })
 })
