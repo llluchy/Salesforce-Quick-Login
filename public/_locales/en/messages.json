@@ -158,11 +158,43 @@
   "manageUsersFilterClear": {
     "message": "Clear"
   },
+  "manageUsersFilterHint": {
+    "message": "Search all org users; results filter the official list (login-as etc. still work)"
+  },
+  "manageUsersFilterNoRows": {
+    "message": "No filterable user rows in the visible area (list may still be loading)"
+  },
   "manageUsersSearchLoading": {
     "message": "Searching…"
   },
-  "manageUsersSearchCount": {
-    "message": "$COUNT$ users found",
+  "manageUsersSearchApplied": {
+    "message": "$ORG$ match(es) in org; $VISIBLE$ shown on the official list",
+    "placeholders": {
+      "org": {
+        "content": "$1",
+        "example": "12"
+      },
+      "visible": {
+        "content": "$2",
+        "example": "3"
+      }
+    }
+  },
+  "manageUsersSearchAppliedTruncated": {
+    "message": "At least $ORG$ in org (truncated); $VISIBLE$ on the official list — add keywords",
+    "placeholders": {
+      "org": {
+        "content": "$1",
+        "example": "200"
+      },
+      "visible": {
+        "content": "$2",
+        "example": "5"
+      }
+    }
+  },
+  "manageUsersSearchNoneOnPage": {
+    "message": "$COUNT$ match(es) in org, none on this official list page (auto-filters after paging)",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -170,17 +202,20 @@
       }
     }
   },
-  "manageUsersSearchTruncated": {
-    "message": "Showing first $COUNT$ — add keywords to narrow down",
+  "manageUsersSearchNoOfficialRows": {
+    "message": "$COUNT$ match(es) in org, but no filterable official list rows found",
     "placeholders": {
       "count": {
         "content": "$1",
-        "example": "200"
+        "example": "12"
       }
     }
   },
   "manageUsersSearchNoMatch": {
     "message": "No matching users"
+  },
+  "manageUsersSearchCleared": {
+    "message": "Official list restored"
   },
   "manageUsersSearchNoSession": {
     "message": "No Salesforce session found. Log in to this org first."
@@ -193,8 +228,5 @@
         "example": "INVALID_FIELD"
       }
     }
-  },
-  "manageUsersSearchInactive": {
-    "message": "Inactive"
   }
 }

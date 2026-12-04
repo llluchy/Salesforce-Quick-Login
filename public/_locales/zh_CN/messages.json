@@ -158,11 +158,43 @@
   "manageUsersFilterClear": {
     "message": "清除"
   },
+  "manageUsersFilterHint": {
+    "message": "检索组织内全部用户，结果筛选官方列表（可继续用代理登录等）"
+  },
+  "manageUsersFilterNoRows": {
+    "message": "当前可见区域未找到可筛选的用户行（列表可能仍在加载）"
+  },
   "manageUsersSearchLoading": {
     "message": "检索中…"
   },
-  "manageUsersSearchCount": {
-    "message": "找到 $COUNT$ 个用户",
+  "manageUsersSearchApplied": {
+    "message": "组织内匹配 $ORG$ 人；官方列表当前显示 $VISIBLE$ 人",
+    "placeholders": {
+      "org": {
+        "content": "$1",
+        "example": "12"
+      },
+      "visible": {
+        "content": "$2",
+        "example": "3"
+      }
+    }
+  },
+  "manageUsersSearchAppliedTruncated": {
+    "message": "组织内至少 $ORG$ 人（已截断）；官方列表当前显示 $VISIBLE$ 人，可补充关键字",
+    "placeholders": {
+      "org": {
+        "content": "$1",
+        "example": "200"
+      },
+      "visible": {
+        "content": "$2",
+        "example": "5"
+      }
+    }
+  },
+  "manageUsersSearchNoneOnPage": {
+    "message": "组织内匹配 $COUNT$ 人，当前官方列表页未见命中（翻页后会自动筛选）",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -170,17 +202,20 @@
       }
     }
   },
-  "manageUsersSearchTruncated": {
-    "message": "仅显示前 $COUNT$ 个，可补充关键字缩小范围",
+  "manageUsersSearchNoOfficialRows": {
+    "message": "组织内匹配 $COUNT$ 人，但未找到可筛选的官方列表行",
     "placeholders": {
       "count": {
         "content": "$1",
-        "example": "200"
+        "example": "12"
       }
     }
   },
   "manageUsersSearchNoMatch": {
     "message": "没有匹配的用户"
+  },
+  "manageUsersSearchCleared": {
+    "message": "已恢复官方列表显示"
   },
   "manageUsersSearchNoSession": {
     "message": "未找到 Salesforce 会话，请先登录该组织"
@@ -193,8 +228,5 @@
         "example": "INVALID_FIELD"
       }
     }
-  },
-  "manageUsersSearchInactive": {
-    "message": "停用"
   }
 }

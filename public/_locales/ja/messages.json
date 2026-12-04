@@ -158,11 +158,43 @@
   "manageUsersFilterClear": {
     "message": "クリア"
   },
+  "manageUsersFilterHint": {
+    "message": "組織内の全ユーザーを検索し、公式リストを絞り込みます（代理ログイン等はそのまま使えます）"
+  },
+  "manageUsersFilterNoRows": {
+    "message": "表示領域に絞り込み可能なユーザー行がありません（リスト読込中の可能性）"
+  },
   "manageUsersSearchLoading": {
     "message": "検索中…"
   },
-  "manageUsersSearchCount": {
-    "message": "$COUNT$ 件のユーザー",
+  "manageUsersSearchApplied": {
+    "message": "組織内 $ORG$ 件一致；公式リストに $VISIBLE$ 件表示",
+    "placeholders": {
+      "org": {
+        "content": "$1",
+        "example": "12"
+      },
+      "visible": {
+        "content": "$2",
+        "example": "3"
+      }
+    }
+  },
+  "manageUsersSearchAppliedTruncated": {
+    "message": "組織内少なくとも $ORG$ 件（上限切捨て）；公式リストに $VISIBLE$ 件。キーワードを追加してください",
+    "placeholders": {
+      "org": {
+        "content": "$1",
+        "example": "200"
+      },
+      "visible": {
+        "content": "$2",
+        "example": "5"
+      }
+    }
+  },
+  "manageUsersSearchNoneOnPage": {
+    "message": "組織内 $COUNT$ 件一致ですが、この公式リストページにはありません（ページ移動後に自動絞り込み）",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -170,17 +202,20 @@
       }
     }
   },
-  "manageUsersSearchTruncated": {
-    "message": "先頭 $COUNT$ 件のみ表示。キーワードを追加して絞り込んでください",
+  "manageUsersSearchNoOfficialRows": {
+    "message": "組織内 $COUNT$ 件一致ですが、絞り込み可能な公式リスト行が見つかりません",
     "placeholders": {
       "count": {
         "content": "$1",
-        "example": "200"
+        "example": "12"
       }
     }
   },
   "manageUsersSearchNoMatch": {
     "message": "一致するユーザーはいません"
+  },
+  "manageUsersSearchCleared": {
+    "message": "公式リストの表示を復元しました"
   },
   "manageUsersSearchNoSession": {
     "message": "Salesforce セッションが見つかりません。先にこの組織にログインしてください"
@@ -193,8 +228,5 @@
         "example": "INVALID_FIELD"
       }
     }
-  },
-  "manageUsersSearchInactive": {
-    "message": "無効"
   }
 }

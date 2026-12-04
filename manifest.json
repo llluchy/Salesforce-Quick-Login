@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "default_locale": "zh_CN",
   "name": "__MSG_extName__",
-  "version": "2.7.6",
+  "version": "2.7.7",
   "description": "__MSG_extDescription__",
   "permissions": [
     "storage",
@@ -63,7 +63,7 @@
       ],
       "js": ["src/content/manageUsersEnhance.js"],
       "run_at": "document_idle",
-      "all_frames": false,
+      "all_frames": true,
       "world": "ISOLATED"
     }
   ],
