@@ -352,6 +352,22 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true
   }
 
+  // 变更集助手：提交前付费门（DOM 操作本身在 content；此处只拦未授权）
+  if (request.action === 'sfChangeSetAssistGate') {
+    handlePaymentGateMessage.assertToolsAllowed()
+      .then((gate) => {
+        if (!gate.ok) {
+          sendResponse({ success: false, error: gate.decision || 'blocked', reason: gate.reason })
+          return
+        }
+        sendResponse({ success: true })
+      })
+      .catch((error) =>
+        sendResponse({ success: false, error: error.message || String(error) })
+      )
+    return true
+  }
+
   // ManageUsers 浮动检索：只收关键字，SOQL 在此拼出；不把 sid 回给页面
   if (request.action === 'sfSearchUsers') {
     const soql = buildUserSearchSoql(request.query || '', { limit: USER_SEARCH_LIMIT })

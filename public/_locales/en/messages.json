@@ -228,5 +228,124 @@
         "example": "INVALID_FIELD"
       }
     }
+  },
+  "changeSetFilterLabel": {
+    "message": "Change Set assist"
+  },
+  "changeSetFilterToggle": {
+    "message": "Change Set"
+  },
+  "changeSetFilterOpen": {
+    "message": "Open Change Set assist"
+  },
+  "changeSetFilterClose": {
+    "message": "Close"
+  },
+  "changeSetFilterPlaceholder": {
+    "message": "Filter current page by component keyword…"
+  },
+  "changeSetFilterButton": {
+    "message": "Filter"
+  },
+  "changeSetSelectMatches": {
+    "message": "Select matches"
+  },
+  "changeSetAddSelected": {
+    "message": "Add to Change Set"
+  },
+  "changeSetFilterClear": {
+    "message": "Clear"
+  },
+  "changeSetAssistantHintList": {
+    "message": "Open an outbound Change Set Add page to multi-page select and add once"
+  },
+  "changeSetAssistantHintAdd": {
+    "message": "Filter or page through and check members; selections persist across pages, then Add"
+  },
+  "changeSetSelectedCount": {
+    "message": "$COUNT$ selected (kept across pages)",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "changeSetSelectedReady": {
+    "message": "$COUNT$ items ready — click Add to Change Set once",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "changeSetSearchMatched": {
+    "message": "Matched $MATCHED$ / $TOTAL$ rows on this page",
+    "placeholders": {
+      "matched": {
+        "content": "$1",
+        "example": "3"
+      },
+      "total": {
+        "content": "$2",
+        "example": "25"
+      }
+    }
+  },
+  "changeSetSearchSent": {
+    "message": "Filter sent to the Add page"
+  },
+  "changeSetSearchCleared": {
+    "message": "Filter cleared"
+  },
+  "changeSetNoRows": {
+    "message": "No selectable component rows yet (not on Add page or still loading)"
+  },
+  "changeSetSelectMatched": {
+    "message": "Checked $COUNT$ on this page and saved to the selection",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "5"
+      }
+    }
+  },
+  "changeSetSelectSent": {
+    "message": "Select request sent to the Add page"
+  },
+  "changeSetSelectionCleared": {
+    "message": "Cleared saved selection"
+  },
+  "changeSetNothingSelected": {
+    "message": "No components selected yet"
+  },
+  "changeSetAdding": {
+    "message": "Submitting via the official Add flow…"
+  },
+  "changeSetAddTriggered": {
+    "message": "Submitted $COUNT$ items ($INJECTED$ from other pages)",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      },
+      "injected": {
+        "content": "$2",
+        "example": "7"
+      }
+    }
+  },
+  "changeSetAddFallback": {
+    "message": "Could not auto-submit — click the official Add to Change Set (page checks and saved selection are kept when possible)"
+  },
+  "changeSetAssistFailed": {
+    "message": "Change Set assist unavailable: $ERROR$",
+    "placeholders": {
+      "error": {
+        "content": "$1",
+        "example": "need-payment"
+      }
+    }
   }
 }

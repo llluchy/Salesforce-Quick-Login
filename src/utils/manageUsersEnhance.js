@@ -10,6 +10,7 @@ export const MANAGE_USERS_SYNTH_FLAG = 'data-sf-ql-mu-synth'
 export const MANAGE_USERS_ORIG_FLAG = 'data-sf-ql-mu-orig'
 export const TOOL_FLOAT_RAIL_HOST_ID = 'sf-ql-tool-float-rail'
 export const OBJECT_SEARCH_MODAL_HOST_ID = 'sf-ql-object-search-modal'
+export const CHANGE_SET_HOST_ID = 'sf-ql-change-set-float'
 
 export const USER_SEARCH_LIMIT = 200
 export const USER_SEARCH_MAX_TOKENS = 6
@@ -69,7 +70,8 @@ export function isExtensionOverlayHost(node) {
   if (
     id === MANAGE_USERS_HOST_ID ||
     id === TOOL_FLOAT_RAIL_HOST_ID ||
-    id === OBJECT_SEARCH_MODAL_HOST_ID
+    id === OBJECT_SEARCH_MODAL_HOST_ID ||
+    id === CHANGE_SET_HOST_ID
   ) {
     return true
   }

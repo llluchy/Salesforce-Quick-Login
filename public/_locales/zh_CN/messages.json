@@ -228,5 +228,124 @@
         "example": "INVALID_FIELD"
       }
     }
+  },
+  "changeSetFilterLabel": {
+    "message": "变更集助手"
+  },
+  "changeSetFilterToggle": {
+    "message": "变更集"
+  },
+  "changeSetFilterOpen": {
+    "message": "打开变更集助手"
+  },
+  "changeSetFilterClose": {
+    "message": "关闭"
+  },
+  "changeSetFilterPlaceholder": {
+    "message": "按组件名关键字筛选当前页…"
+  },
+  "changeSetFilterButton": {
+    "message": "筛选"
+  },
+  "changeSetSelectMatches": {
+    "message": "勾选命中"
+  },
+  "changeSetAddSelected": {
+    "message": "加入变更集"
+  },
+  "changeSetFilterClear": {
+    "message": "清除"
+  },
+  "changeSetAssistantHintList": {
+    "message": "打开某个出站变更集的「添加」页后，可跨页勾选并一次加入"
+  },
+  "changeSetAssistantHintAdd": {
+    "message": "筛选或翻页勾选成员；已选会跨页保留，再点「加入变更集」"
+  },
+  "changeSetSelectedCount": {
+    "message": "已选 $COUNT$ 项（跨页保留）",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "changeSetSelectedReady": {
+    "message": "已汇总 $COUNT$ 项，可点「加入变更集」一次提交",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "changeSetSearchMatched": {
+    "message": "当前页命中 $MATCHED$ / $TOTAL$ 行",
+    "placeholders": {
+      "matched": {
+        "content": "$1",
+        "example": "3"
+      },
+      "total": {
+        "content": "$2",
+        "example": "25"
+      }
+    }
+  },
+  "changeSetSearchSent": {
+    "message": "已向添加页发送筛选"
+  },
+  "changeSetSearchCleared": {
+    "message": "已清除筛选"
+  },
+  "changeSetNoRows": {
+    "message": "当前未见可勾选的组件行（可能不在添加页或仍在加载）"
+  },
+  "changeSetSelectMatched": {
+    "message": "已勾选当前页 $COUNT$ 项并记入汇总",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "5"
+      }
+    }
+  },
+  "changeSetSelectSent": {
+    "message": "已向添加页发送勾选请求"
+  },
+  "changeSetSelectionCleared": {
+    "message": "已清除汇总勾选"
+  },
+  "changeSetNothingSelected": {
+    "message": "还没有勾选任何组件"
+  },
+  "changeSetAdding": {
+    "message": "正在提交到官方添加流程…"
+  },
+  "changeSetAddTriggered": {
+    "message": "已提交 $COUNT$ 项（其中跨页补交 $INJECTED$ 项）",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      },
+      "injected": {
+        "content": "$2",
+        "example": "7"
+      }
+    }
+  },
+  "changeSetAddFallback": {
+    "message": "未能自动提交，请用手点官方「添加到变更集」（当前页勾选与跨页汇总仍会尽量保留）"
+  },
+  "changeSetAssistFailed": {
+    "message": "变更集助手不可用：$ERROR$",
+    "placeholders": {
+      "error": {
+        "content": "$1",
+        "example": "need-payment"
+      }
+    }
   }
 }

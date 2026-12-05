@@ -228,5 +228,124 @@
         "example": "INVALID_FIELD"
       }
     }
+  },
+  "changeSetFilterLabel": {
+    "message": "変更セット補助"
+  },
+  "changeSetFilterToggle": {
+    "message": "変更セット"
+  },
+  "changeSetFilterOpen": {
+    "message": "変更セット補助を開く"
+  },
+  "changeSetFilterClose": {
+    "message": "閉じる"
+  },
+  "changeSetFilterPlaceholder": {
+    "message": "コンポーネント名キーワードで当ページを絞り込み…"
+  },
+  "changeSetFilterButton": {
+    "message": "絞り込み"
+  },
+  "changeSetSelectMatches": {
+    "message": "一致を選択"
+  },
+  "changeSetAddSelected": {
+    "message": "変更セットに追加"
+  },
+  "changeSetFilterClear": {
+    "message": "クリア"
+  },
+  "changeSetAssistantHintList": {
+    "message": "送信変更セットの「追加」ページで、ページをまたいで選択し一度に追加できます"
+  },
+  "changeSetAssistantHintAdd": {
+    "message": "絞り込みやページ移動で選択；選択はページ間で保持され、「変更セットに追加」でまとめて送信"
+  },
+  "changeSetSelectedCount": {
+    "message": "$COUNT$ 件選択中（ページ間保持）",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "changeSetSelectedReady": {
+    "message": "$COUNT$ 件を集計済み。「変更セットに追加」で一度に送信できます",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "changeSetSearchMatched": {
+    "message": "当ページ $MATCHED$ / $TOTAL$ 行が一致",
+    "placeholders": {
+      "matched": {
+        "content": "$1",
+        "example": "3"
+      },
+      "total": {
+        "content": "$2",
+        "example": "25"
+      }
+    }
+  },
+  "changeSetSearchSent": {
+    "message": "追加ページへ絞り込みを送信しました"
+  },
+  "changeSetSearchCleared": {
+    "message": "絞り込みを解除しました"
+  },
+  "changeSetNoRows": {
+    "message": "選択可能なコンポーネント行がありません（追加ページ以外、または読込中）"
+  },
+  "changeSetSelectMatched": {
+    "message": "当ページで $COUNT$ 件を選択し集計に保存しました",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "5"
+      }
+    }
+  },
+  "changeSetSelectSent": {
+    "message": "追加ページへ選択リクエストを送信しました"
+  },
+  "changeSetSelectionCleared": {
+    "message": "保存した選択をクリアしました"
+  },
+  "changeSetNothingSelected": {
+    "message": "まだコンポーネントが選択されていません"
+  },
+  "changeSetAdding": {
+    "message": "公式の追加フローへ送信中…"
+  },
+  "changeSetAddTriggered": {
+    "message": "$COUNT$ 件を送信しました（他ページ分 $INJECTED$ 件）",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      },
+      "injected": {
+        "content": "$2",
+        "example": "7"
+      }
+    }
+  },
+  "changeSetAddFallback": {
+    "message": "自動送信できませんでした。公式の「変更セットに追加」を手動で押してください（当ページの選択と集計は可能な限り保持）"
+  },
+  "changeSetAssistFailed": {
+    "message": "変更セット補助を利用できません：$ERROR$",
+    "placeholders": {
+      "error": {
+        "content": "$1",
+        "example": "need-payment"
+      }
+    }
   }
 }
