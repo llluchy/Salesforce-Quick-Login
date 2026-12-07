@@ -2,6 +2,7 @@ node_modules/
 dist/
 *.log
 .DS_Store
+supabase/.temp/
 
 # 本地凭据（仅本地保留，勿提交）
 github-token.txt

@@ -142,39 +142,17 @@ export async function fetchOwnBillingSnapshot(options) {
 }
 
 /**
- * 调用 SECURITY DEFINER RPC：停用用户在 ON 阶段自 purge（幂等）。
+ * @deprecated 2026-12-07 自动清数据已禁用。保留导出以免旧调用方崩溃；恒不发请求。
  */
-export async function invokeTryPurgeOwnDeactivated(options) {
-  const supabaseUrl = (options.supabaseUrl || SUPABASE_URL).replace(/\/$/, '')
-  const fetchFn = options.fetchImpl || fetch
-  const res = await fetchFn(`${supabaseUrl}/rest/v1/rpc/try_purge_own_deactivated`, {
-    method: 'POST',
-    headers: {
-      ...restHeaders(options.accessToken),
-      apikey: options.anonKey || SUPABASE_ANON_KEY,
-      Prefer: 'return=representation'
-    },
-    body: '{}'
-  })
-  return parseRest(res)
+export async function invokeTryPurgeOwnDeactivated() {
+  return false
 }
 
 /**
- * 未付费用户在 ON 阶段确保宽限起算（幂等）。
+ * @deprecated 2026-12-07 自动宽限起算已禁用。保留导出以免旧调用方崩溃；恒不发请求。
  */
-export async function invokeEnsureOwnUnpaidGrace(options) {
-  const supabaseUrl = (options.supabaseUrl || SUPABASE_URL).replace(/\/$/, '')
-  const fetchFn = options.fetchImpl || fetch
-  const res = await fetchFn(`${supabaseUrl}/rest/v1/rpc/ensure_own_unpaid_grace`, {
-    method: 'POST',
-    headers: {
-      ...restHeaders(options.accessToken),
-      apikey: options.anonKey || SUPABASE_ANON_KEY,
-      Prefer: 'return=representation'
-    },
-    body: '{}'
-  })
-  return parseRest(res)
+export async function invokeEnsureOwnUnpaidGrace() {
+  return { ok: false, reason: 'auto_purge_disabled' }
 }
 
 export async function readPaymentGateSessionCache(storageSession, userId) {
@@ -369,52 +347,9 @@ export async function loadPaymentGateSnapshot(options = {}) {
     await writePaymentGateSessionCache(sessionStore, snapshot, userId)
   }
 
-  // 路径 A：停用 + ON + 未付费 → 尝试自 purge（已付费绝不清）
-  if (
-    switchEnabled &&
-    isAuthed &&
-    accessToken &&
-    billing.paymentChoice === 'deactivate' &&
-    billing.isPaid !== true &&
-    !billing.deactivatePurgedAt &&
-    !fetchFailed &&
-    options.skipSideEffects !== true
-  ) {
-    try {
-      await invokeTryPurgeOwnDeactivated({
-        accessToken,
-        supabaseUrl: options.supabaseUrl,
-        anonKey: options.anonKey,
-        fetchImpl: options.fetchImpl
-      })
-      if (typeof options.onPurged === 'function') await options.onPurged('deactivate')
-    } catch {
-      /* 线上未 apply RPC 时忽略；门闩仍挡功能 */
-    }
-  }
-
-  // 路径 B 宽限起算：未付费非停用
-  if (
-    switchEnabled &&
-    isAuthed &&
-    accessToken &&
-    !billing.isPaid &&
-    billing.paymentChoice !== 'deactivate' &&
-    !billing.unpaidGraceExpiresAt &&
-    !fetchFailed &&
-    options.skipSideEffects !== true
-  ) {
-    try {
-      await invokeEnsureOwnUnpaidGrace({
-        accessToken,
-        supabaseUrl: options.supabaseUrl,
-        anonKey: options.anonKey,
-        fetchImpl: options.fetchImpl
-      })
-    } catch {
-      /* ignore until live apply */
-    }
-  }
+  // 2026-12-07：禁止客户端自动 purge / 自动宽限起算。
+  // 清业务数据仅管理台手动触发（admin_manual_purge_user_data）。
+  // onPurged / skipSideEffects 保留参数兼容，不再有自动副作用。
 
   return snapshot
 }

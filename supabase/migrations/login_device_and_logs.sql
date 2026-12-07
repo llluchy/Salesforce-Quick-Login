@@ -74,7 +74,7 @@ revoke all on table public.login_logs from anon;
 grant select, insert on table public.login_logs to authenticated;
 grant all on table public.login_logs to service_role;
 
--- ---------- purge：清业务数据时一并删登录日志 ----------
+-- ---------- purge：清业务数据时一并删登录日志（缺表跳过；不删 Auth）----------
 create or replace function public.purge_user_business_data(p_user_id uuid)
 returns void
 language plpgsql
@@ -86,20 +86,34 @@ begin
     raise exception 'p_user_id required';
   end if;
 
-  delete from public.environments where user_id = p_user_id;
-  delete from public.groups where user_id = p_user_id;
-  delete from public.env_shares where owner_user_id = p_user_id;
-  delete from public.saved_soql_queries where user_id = p_user_id;
-  delete from public.login_logs where user_id = p_user_id;
-  delete from public.user_secrets where user_id = p_user_id;
+  if to_regclass('public.environments') is not null then
+    delete from public.environments where user_id = p_user_id;
+  end if;
+  if to_regclass('public.groups') is not null then
+    delete from public.groups where user_id = p_user_id;
+  end if;
+  if to_regclass('public.env_shares') is not null then
+    delete from public.env_shares where owner_user_id = p_user_id;
+  end if;
+  if to_regclass('public.saved_soql_queries') is not null then
+    delete from public.saved_soql_queries where user_id = p_user_id;
+  end if;
+  if to_regclass('public.login_logs') is not null then
+    delete from public.login_logs where user_id = p_user_id;
+  end if;
+  if to_regclass('public.user_secrets') is not null then
+    delete from public.user_secrets where user_id = p_user_id;
+  end if;
 
   -- 重置业务偏好，保留 payment_choice，避免重复提醒语义混乱
-  update public.user_metadata
-  set
-    show_tool_float = true,
-    ui_locale = 'system',
-    updated_at = now()
-  where user_id = p_user_id;
+  if to_regclass('public.user_metadata') is not null then
+    update public.user_metadata
+    set
+      show_tool_float = true,
+      ui_locale = 'system',
+      updated_at = now()
+    where user_id = p_user_id;
+  end if;
 end;
 $function$;
 

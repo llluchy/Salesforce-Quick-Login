@@ -1,0 +1,83 @@
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  invokeEnsureOwnUnpaidGrace,
+  invokeTryPurgeOwnDeactivated,
+  loadPaymentGateSnapshot
+} from './paymentGateApi.js'
+
+describe('auto payment purge disabled', () => {
+  it('invokeTryPurgeOwnDeactivated is a no-op stub', async () => {
+    const result = await invokeTryPurgeOwnDeactivated({
+      accessToken: 'x',
+      fetchImpl: async () => {
+        throw new Error('must not call network')
+      }
+    })
+    assert.equal(result, false)
+  })
+
+  it('invokeEnsureOwnUnpaidGrace is a no-op stub', async () => {
+    const result = await invokeEnsureOwnUnpaidGrace({
+      accessToken: 'x',
+      fetchImpl: async () => {
+        throw new Error('must not call network')
+      }
+    })
+    assert.deepEqual(result, { ok: false, reason: 'auto_purge_disabled' })
+  })
+
+  it('loadPaymentGateSnapshot does not call purge/grace RPCs', async () => {
+    const calls = []
+    const fetchImpl = async (url) => {
+      calls.push(String(url))
+      if (String(url).includes('/app_config')) {
+        return new Response(JSON.stringify([{ key: 'payment_master', value: { enabled: true } }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        })
+      }
+      if (String(url).includes('/user_billing')) {
+        return new Response(
+          JSON.stringify([
+            {
+              is_paid: false,
+              paid_at: null,
+              deactivate_purged_at: null,
+              pay_phase_started_at: null,
+              unpaid_grace_expires_at: null,
+              unpaid_purged_at: null
+            }
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (String(url).includes('/user_metadata')) {
+        return new Response(
+          JSON.stringify([{ payment_choice: 'deactivate', payment_choice_at: 't0' }]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      throw new Error('unexpected url ' + url)
+    }
+
+    let purged = false
+    const snapshot = await loadPaymentGateSnapshot({
+      force: true,
+      accessToken: 'tok',
+      userId: '00000000-0000-0000-0000-000000000099',
+      isAuthed: true,
+      fetchImpl,
+      skipSideEffects: false,
+      onPurged: async () => {
+        purged = true
+      }
+    })
+
+    assert.equal(snapshot.switchEnabled, true)
+    assert.equal(snapshot.paymentChoice, 'deactivate')
+    assert.equal(purged, false)
+    assert.equal(calls.some((u) => u.includes('try_purge_own_deactivated')), false)
+    assert.equal(calls.some((u) => u.includes('ensure_own_unpaid_grace')), false)
+  })
+})

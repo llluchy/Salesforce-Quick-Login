@@ -114,7 +114,7 @@ export function usePaymentGate() {
           userId,
           isAuthed: isAuthed.value === true,
           onPurged: async () => {
-            // 路径 A 即时 purge：在 applySnapshot 解锁前清本机
+            // 自动 purge 已禁用；保留回调兼容。管理员手动清后靠 purged-at 戳清本机。
             if (generation !== _refreshGeneration) return
             await clearLocalEnvCacheOnly()
           }
