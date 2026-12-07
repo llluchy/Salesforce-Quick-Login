@@ -3,6 +3,12 @@
     <!-- 页面栏关掉后，面板里仍可打开日志和查询；栏开着时页面入口保留 -->
     <div class="main-panel">
       <AuthScreen v-if="!isAuthed" @authed="onAuthed" />
+      <!-- 启动检查进行中：不挂载付款页/主页，避免白底间隙里闪一下付款检查页 -->
+      <div
+        v-else-if="bootOverlay.visible"
+        class="boot-placeholder"
+        aria-hidden="true"
+      ></div>
       <div v-else-if="showPaymentRequired" class="app-container app-container-pay">
         <div class="pay-topbar">
           <span class="pay-topbar-title">{{ t('common.productName') }}</span>
@@ -408,6 +414,10 @@ watch(showPaymentRequired, async (needPay, wasNeedPay) => {
     resetPaymentReminder()
     environments.value = []
     groups.value = []
+    // 启动检查尚未结束时，保持白底，不提前露出付款页
+    if (_onAuthedRunning || bootOverlay.value.visible) {
+      return
+    }
     try {
       await nextTick()
       await refreshPaymentGates()
@@ -417,7 +427,8 @@ watch(showPaymentRequired, async (needPay, wasNeedPay) => {
     return
   }
   if (wasNeedPay === true && needPay === false) {
-    // 付款刷新解锁：加载完必须 hideBoot，否则会停在「分组已加载」遮罩上
+    // 付款刷新解锁：先盖回白底再加载，避免付款页→主页中间闪内容
+    showBoot(t('boot.loginSuccess'), t('boot.syncing'))
     try {
       await nextTick()
       await refreshPaymentGates()
@@ -1142,10 +1153,13 @@ const onAuthed = async () => {
   showBoot(t('boot.loginSuccess'), t('boot.syncing'))
 
   // 先读收费门。未付费时 RLS/客户端门会挡 save，迁移必须推迟到解锁后。
-  // 同日免密路径上 onMounted 刚 force 过；复用短 TTL，避免连打 getSession/billing。
+  // 同日免密路径上 onMounted 可能并行 force；refreshPaymentGate 会衔接到最新一次 apply。
+  // 复用短 TTL，避免连打 getSession/billing；但启动结束前绝不提前 hideBoot。
   try {
     const gateAge = Date.now() - (paymentGateFetchedAt.value || 0)
     await refreshPaymentGate({ force: gateAge < 0 || gateAge >= PAYMENT_GATE_BOOT_REUSE_MS })
+    // 若与 onMounted 的 force 竞态被取代，再 join 一次最新结果，避免误判付费墙
+    await refreshPaymentGate({ force: false })
   } catch (e) {
     syncLog.error('刷新收费门失败', e)
   }

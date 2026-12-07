@@ -153,6 +153,12 @@ describe('panel tool copy and wiring', () => {
     assert.doesNotMatch(app, /PanelTools/)
     assert.match(app, /PaymentRequiredView/)
     assert.match(app, /showPaymentRequired/)
+    // 启动白底期间不挂载付款页/主页，避免检查间隙闪付款检查页
+    assert.match(app, /v-else-if="bootOverlay\.visible"/)
+    assert.match(app, /boot-placeholder/)
+    const bootGateIdx = app.indexOf('bootOverlay.visible')
+    const payViewIdx = app.indexOf('v-else-if="showPaymentRequired"')
+    assert.ok(bootGateIdx >= 0 && payViewIdx > bootGateIdx, 'boot overlay gate must precede payment view')
 
     const content = readFileSync(resolve(root, 'content.js'), 'utf8')
     assert.match(content, /data-tool="apex-log"/)

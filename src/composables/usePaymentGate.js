@@ -119,15 +119,21 @@ export function usePaymentGate() {
             await clearLocalEnvCacheOnly()
           }
         })
-        // 已被更新的 force 刷新取代：丢弃本轮结果，勿覆盖新 snapshot
-        if (generation !== _refreshGeneration) return snapshot
+        // 已被更新的 force 刷新取代：衔接到最新一次，避免调用方读到未 apply 的旧快照误判付费墙
+        if (generation !== _refreshGeneration) {
+          if (_inflight && _inflight !== run) return _inflight
+          return snapshot
+        }
 
         // 必须在 applySnapshot 之前清本地：否则 showPaymentRequired 变 false
         // 会触发 migrateThenLoad，与仍未清掉的本机缓存竞态回写云端
         if (snapshot.deactivatePurgedAt || snapshot.unpaidPurgedAt) {
           await clearLocalEnvCacheOnly()
         }
-        if (generation !== _refreshGeneration) return snapshot
+        if (generation !== _refreshGeneration) {
+          if (_inflight && _inflight !== run) return _inflight
+          return snapshot
+        }
         applySnapshot(snapshot)
         return snapshot
       } finally {
