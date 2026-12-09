@@ -1308,11 +1308,19 @@ onMounted(async () => {
     } else {
       // 需要登录/解锁：关闭遮罩，显示 AuthScreen
       hideBoot()
+      // 同日 session 解锁旗仍在时不要广播卸栏（瞬时验钥/网络失败不应踢掉浮动钮）
+      let stillSessionUnlocked = false
       try {
-        chrome.runtime.sendMessage({ action: 'toolFloatSignedOut' }, () => {
-          void chrome.runtime.lastError
-        })
+        const sess = await chrome.storage?.session?.get?.('sf_isLoggedIn')
+        stillSessionUnlocked = sess?.sf_isLoggedIn === true
       } catch { /* ignore */ }
+      if (!stillSessionUnlocked) {
+        try {
+          chrome.runtime.sendMessage({ action: 'toolFloatSignedOut' }, () => {
+            void chrome.runtime.lastError
+          })
+        } catch { /* ignore */ }
+      }
     }
   } catch (e) {
     syncLog.error('会话检查失败', e)

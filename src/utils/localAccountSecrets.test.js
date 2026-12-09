@@ -205,6 +205,14 @@ describe('退出路径会清本机机密，且不登出已打开的网站', () =
     assert.match(authSrc, /throwIfCloudKeyNotUsable|canUnlockWithKey/)
     assert.match(authSrc, /loadSameDayUnlockKey|saveDayUnlockKey/)
     assert.match(authSrc, /DAY_UNLOCK_STORAGE_KEY|localCalendarDate/)
+    assert.match(authSrc, /isTransientCloudKeyFailure/)
+    assert.match(authSrc, /soft_ok/)
+    assert.match(authSrc, /event === 'SIGNED_OUT'/)
+    assert.doesNotMatch(
+      authSrc,
+      /if \(event === 'SIGNED_OUT' \|\| !session\)/,
+      '瞬时 !session 不得清同日解锁'
+    )
 
     const clearer = readFileSync(resolve(root, 'src/utils/localAccountSecrets.js'), 'utf8')
     assert.equal(clearer.includes('chrome.cookies'), false)

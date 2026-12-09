@@ -1,5 +1,6 @@
 import { SESSION_KEY_LOGGED_IN, STORAGE_KEY_SESSION } from './constants.js'
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabaseConfig.js'
+import { ensureFreshSupabaseSession } from './supabaseSessionRefresh.js'
 import {
   clearSessionOverride,
   createUserMetadataRestIo,
@@ -75,10 +76,22 @@ export function createToolFloatMessageHandler(options = {}) {
 
   async function resolveAuth() {
     const data = await storage.local.get(STORAGE_KEY_SESSION)
-    const session = data?.[STORAGE_KEY_SESSION]
+    let session = data?.[STORAGE_KEY_SESSION]
     if (!session?.access_token || !session?.user?.id) return null
     // 仅有持久 Supabase session 不够：侧栏停在解锁页时不算已登录
     if (!(await isExtensionUnlocked())) return null
+    // 静默续期，避免过期 token 把已解锁用户打成 loginRequired
+    try {
+      session = await ensureFreshSupabaseSession({
+        session,
+        storage,
+        supabaseUrl: options.supabaseUrl || SUPABASE_URL,
+        anonKey: options.anonKey || SUPABASE_ANON_KEY,
+        fetchImpl: options.fetchImpl
+      }) || session
+    } catch {
+      /* keep original */
+    }
     return session
   }
 
@@ -93,6 +106,30 @@ export function createToolFloatMessageHandler(options = {}) {
       await clearSessionOverride(storage.session)
       return { success: true, visible, source: 'cloud' }
     } catch (error) {
+      if (isUnauthorized(error) && auth.refresh_token) {
+        try {
+          const refreshed = await ensureFreshSupabaseSession({
+            session: auth,
+            storage,
+            supabaseUrl: options.supabaseUrl || SUPABASE_URL,
+            anonKey: options.anonKey || SUPABASE_ANON_KEY,
+            fetchImpl: options.fetchImpl,
+            force: true
+          })
+          if (refreshed?.access_token) {
+            const visible = await readOrInsertShowToolFloat(
+              ioForSession(refreshed),
+              refreshed.user?.id || auth.user.id
+            )
+            await clearSessionOverride(storage.session)
+            return { success: true, visible, source: 'cloud' }
+          }
+        } catch {
+          /* fall through */
+        }
+        // 已解锁但 token 刷失败：勿报 loginRequired（content 会卸栏）；当同步失败保留上次可见性
+        return { success: false, error: error?.message || String(error), source: 'cloud' }
+      }
       if (isUnauthorized(error)) {
         return { success: true, visible: false, source: 'session', loginRequired: true }
       }

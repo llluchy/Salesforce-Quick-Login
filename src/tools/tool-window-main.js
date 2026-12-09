@@ -37,8 +37,13 @@ async function bootstrap() {
       .mount('#app')
   }
   try {
-    const snapshot = await loadPaymentGateSnapshot({ force: true, skipSideEffects: true })
-    const gate = planPaymentToolGate(snapshot.access)
+    let snapshot = await loadPaymentGateSnapshot({ force: true, skipSideEffects: true })
+    let gate = planPaymentToolGate(snapshot.access)
+    // 瞬时 fail-closed：再 force 一次（内部会刷 token / 粘性已放行），避免已开工具页误报暂时不可用
+    if (gate === 'blocked' || snapshot.fetchFailed) {
+      snapshot = await loadPaymentGateSnapshot({ force: true, skipSideEffects: true })
+      gate = planPaymentToolGate(snapshot.access)
+    }
     if (gate !== 'proceed') {
       showBlocked(
         gate === 'need-login' ? t('payment.toolNeedLogin')

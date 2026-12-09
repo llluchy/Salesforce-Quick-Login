@@ -32,6 +32,7 @@ import {
 } from '../utils/localAccountSecrets.js'
 import {
   canUnlockWithKey,
+  isTransientCloudKeyFailure,
   verifyCloudKey
 } from '../utils/cloudKeyGate.js'
 import { decryptFailedMessage } from '../utils/decryptToast.js'
@@ -683,16 +684,21 @@ function ensureListener() {
   supabase.auth.onAuthStateChange((event, session) => {
     log('auth state changed', { event, hasSession: !!session })
 
-    if (event === 'SIGNED_OUT' || !session) {
+    // 仅真正登出才清解锁材料。瞬时 !session（含 INITIAL_SESSION 竞态）不得清
+    // sf_isLoggedIn / 当日包装，否则同日浮动栏与工具会被误踢成未登录。
+    if (event === 'SIGNED_OUT') {
       currentUser.value = null
       cryptoKey.value = null
       _saltBytes = null
       isAuthed.value = false
       clearSessionFromBg()
       clearSessionKeys()
-      // 只在真正退出时清本机环境机密。INITIAL_SESSION 暂时没有 session 时不清，
-      // 避免把还没从云端重新拉下来的离线列表删掉。
-      if (event === 'SIGNED_OUT') void clearLocalAccountSecrets()
+      void clearLocalAccountSecrets()
+      return
+    }
+
+    if (!session) {
+      log('auth 瞬时无 session（非 SIGNED_OUT），保留同日解锁材料', { event })
       return
     }
 
@@ -1074,16 +1080,7 @@ async function getSession() {
     // 语言刷新与密钥校验可重叠；失败不挡解锁
     const localePromise = refreshLocale().catch(() => {})
 
-    const acceptRestoredKey = async (key, source) => {
-      const check = await verifyUnlockKey(key)
-      if (!canUnlockWithKey(check)) {
-        decryptDiag('session_day_key_rejected', {
-          userIdSuffix: idSuffix(data.session.user.id),
-          source,
-          verifyReason: check.reason || null
-        })
-        return false
-      }
+    const applyRestoredKey = async (key, source, verifyReason) => {
       try {
         _saltBytes = await fetchUserSalt(data.session.user.id)
       } catch (e) {
@@ -1099,14 +1096,51 @@ async function getSession() {
       decryptDiag('session_day_key_ok', {
         userIdSuffix: idSuffix(data.session.user.id),
         source,
+        verifyReason: verifyReason || null
+      })
+    }
+
+    /**
+     * @returns {'ok' | 'soft_ok' | 'reject'}
+     * soft_ok：同日已验过钥，云端抽检仅网络失败 → 续用当日包装，不销毁、不踢未登录
+     */
+    const acceptRestoredKey = async (key, source, { allowSoft = false } = {}) => {
+      let check = await verifyUnlockKey(key)
+      if (!canUnlockWithKey(check) && isTransientCloudKeyFailure(check)) {
+        // 瞬时失败再试一次，避免一次抖动毁掉同日会话
+        try {
+          await new Promise((r) => setTimeout(r, 250))
+        } catch { /* ignore */ }
+        check = await verifyUnlockKey(key)
+      }
+      if (canUnlockWithKey(check)) {
+        await applyRestoredKey(key, source, check.reason)
+        return 'ok'
+      }
+      if (allowSoft && isTransientCloudKeyFailure(check)) {
+        // 当日包装本身只在当日验钥成功后写入；网络抽检失败不等于钥错
+        await applyRestoredKey(key, `${source}_soft`, check.reason)
+        decryptDiag('session_day_key_soft_ok', {
+          userIdSuffix: idSuffix(data.session.user.id),
+          source,
+          verifyReason: check.reason || null
+        })
+        return 'soft_ok'
+      }
+      decryptDiag('session_day_key_rejected', {
+        userIdSuffix: idSuffix(data.session.user.id),
+        source,
         verifyReason: check.reason || null
       })
-      return true
+      return 'reject'
     }
 
     // 1) 同页内存仍持有密钥
     if (cryptoKey.value) {
-      if (await acceptRestoredKey(cryptoKey.value, 'memory')) {
+      const mem = await acceptRestoredKey(cryptoKey.value, 'memory', {
+        allowSoft: !dailyStatus.needPassword || !!sameDayKeyEarly
+      })
+      if (mem === 'ok' || mem === 'soft_ok') {
         await localePromise
         return { hasSession: true, hasKey: true, needPassword: false, deviceMismatch: false }
       }
@@ -1117,7 +1151,8 @@ async function getSession() {
     // 2) 同自然日：session / 当日 local 包装（须能解云端；不恢复环境密文）
     const sameDayKey = sameDayKeyEarly
     if (sameDayKey) {
-      if (await acceptRestoredKey(sameDayKey, 'same_day')) {
+      const day = await acceptRestoredKey(sameDayKey, 'same_day', { allowSoft: true })
+      if (day === 'ok' || day === 'soft_ok') {
         // 日界标记可能因旧版本缺失，补记但不强依赖
         if (dailyStatus.needPassword) {
           try { await recordLogin() } catch { /* ignore */ }
@@ -1125,6 +1160,7 @@ async function getSession() {
         await localePromise
         return { hasSession: true, hasKey: true, needPassword: false, deviceMismatch: false }
       }
+      // 仅钥错才清当日包装；网络失败上面已 soft_ok，不会落到此
       await clearDayUnlockKey()
     }
 
@@ -1147,8 +1183,8 @@ async function getSession() {
 /**
  * 用云端密文校验密钥是否正确。
  * - matched / empty / no_ciphertext：通过
- * - decrypt_failed：密钥不对
- * - query_failed：网络/权限问题，不能当「通过」
+ * - decrypt_failed：密钥不对（须清当日包装）
+ * - query_failed：网络/权限问题，不能当「通过」，但也不是钥错（同日可 soft 续用）
  */
 async function verifyUnlockKey(key) {
   return verifyCloudKey(getSupabase(), key)

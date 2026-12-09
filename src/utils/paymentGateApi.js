@@ -7,10 +7,13 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabaseConfig.js'
 import { STORAGE_KEY_SESSION } from './constants.js'
 import { resolvePaymentAccess } from './paymentAccess.js'
+import { ensureFreshSupabaseSession } from './supabaseSessionRefresh.js'
 
 export const PAYMENT_MASTER_KEY = 'payment_master'
 export const PAYMENT_GATE_CACHE_SESSION_KEY = 'sfql_payment_gate_cache'
 export const PAYMENT_GATE_CACHE_TTL_MS = 120_000
+/** 同日已放行后，瞬时网络失败可沿用「已允许」快照的最长窗口（不放行未付费/未登录） */
+export const PAYMENT_GATE_STICKY_ALLOW_TTL_MS = 12 * 60 * 60 * 1000
 export const PAYMENT_GATE_CACHE_ANON = '__anon__'
 
 /** 缓存按用户隔离，避免已付费快照泄漏给下一账号。 */
@@ -197,6 +200,18 @@ export function isPaymentGateCacheFresh(cache, now = Date.now(), ttlMs = PAYMENT
   return now - cache.fetchedAt < ttlMs
 }
 
+/**
+ * 仅复用「此前已放行」的同用户快照，覆盖 token/网络瞬时失败。
+ * 未付费 / 未登录 / 空壳失败快照一律不粘。
+ */
+export function isPaymentGateStickyAllow(cache, now = Date.now(), ttlMs = PAYMENT_GATE_STICKY_ALLOW_TTL_MS) {
+  if (!cache || typeof cache.fetchedAt !== 'number') return false
+  if (cache.switchReadOk !== true || cache.billingReadOk === false) return false
+  if (cache.access?.allow !== true) return false
+  if (cache.fetchFailed === true) return false
+  return now - cache.fetchedAt < ttlMs
+}
+
 function billingFromCache(cache) {
   return {
     isPaid: cache?.isPaid === true,
@@ -210,29 +225,93 @@ function billingFromCache(cache) {
   }
 }
 
+async function readStoredSession(storage) {
+  try {
+    const data = await storage?.local?.get?.(STORAGE_KEY_SESSION)
+    return data?.[STORAGE_KEY_SESSION] || null
+  } catch {
+    return null
+  }
+}
+
+async function fetchGateParts({
+  accessToken,
+  userId,
+  supabaseUrl,
+  anonKey,
+  fetchImpl
+}) {
+  const masterPromise = fetchPaymentMasterEnabled({
+    accessToken,
+    supabaseUrl,
+    anonKey,
+    fetchImpl
+  }).then(
+    (enabled) => ({ ok: true, enabled }),
+    (error) => ({ ok: false, error })
+  )
+  const billingPromise =
+    accessToken && userId
+      ? fetchOwnBillingSnapshot({
+          accessToken,
+          userId,
+          supabaseUrl,
+          anonKey,
+          fetchImpl
+        }).then(
+          (row) => ({ ok: true, row }),
+          (error) => ({ ok: false, error })
+        )
+      : Promise.resolve({ ok: true, row: null, skipped: true })
+
+  return Promise.all([masterPromise, billingPromise])
+}
+
+function isUnauthorizedGateError(error) {
+  return error?.status === 401 || error?.code === 'PGRST301'
+}
+
 /**
  * 组装完整门闩快照（background / Vue / 工具窗共用）。
  * 读开关失败：优先同用户 last-known-good；否则 fail-closed（不把失败当成开关 OFF）。
+ * 同日已放行后：先静默刷 token，再在瞬时失败时粘住「已允许」快照，避免误报暂时不可用。
  */
 export async function loadPaymentGateSnapshot(options = {}) {
   const storage = options.storage || (typeof chrome !== 'undefined' ? chrome.storage : null)
   const force = options.force === true
   const sessionStore = storage?.session
+  const skipSessionRefresh = options.skipSessionRefresh === true
 
   let accessToken = options.accessToken || null
   let userId = options.userId || null
   let isAuthed = options.isAuthed
+  let storedSession = null
 
-  if (accessToken == null || userId == null) {
-    try {
-      const data = await storage?.local?.get?.(STORAGE_KEY_SESSION)
-      const session = data?.[STORAGE_KEY_SESSION]
-      if (session?.access_token && session?.user?.id) {
-        accessToken = session.access_token
-        userId = session.user.id
+  if (accessToken == null || userId == null || !skipSessionRefresh) {
+    storedSession = await readStoredSession(storage)
+    if (accessToken == null || userId == null) {
+      if (storedSession?.access_token && storedSession?.user?.id) {
+        accessToken = storedSession.access_token
+        userId = storedSession.user.id
       }
-    } catch {
-      /* ignore */
+    }
+  }
+
+  if (!skipSessionRefresh && (accessToken || storedSession?.refresh_token)) {
+    const refreshed = await ensureFreshSupabaseSession({
+      session: storedSession || (accessToken
+        ? { access_token: accessToken, user: userId ? { id: userId } : undefined }
+        : null),
+      storage,
+      supabaseUrl: options.supabaseUrl,
+      anonKey: options.anonKey,
+      fetchImpl: options.fetchImpl,
+      force: false
+    })
+    if (refreshed?.access_token) {
+      accessToken = refreshed.access_token
+      userId = refreshed.user?.id || userId
+      storedSession = refreshed
     }
   }
 
@@ -252,6 +331,38 @@ export async function loadPaymentGateSnapshot(options = {}) {
     }
   }
 
+  const runFetch = (token) =>
+    fetchGateParts({
+      accessToken: token,
+      userId,
+      supabaseUrl: options.supabaseUrl,
+      anonKey: options.anonKey,
+      fetchImpl: options.fetchImpl
+    })
+
+  let [masterResult, billingResult] = await runFetch(accessToken)
+
+  // 401：强制刷一次 refresh_token 再重试（Side Panel 关闭后最常见）
+  const unauthorized =
+    (!masterResult.ok && isUnauthorizedGateError(masterResult.error)) ||
+    (!billingResult.ok && !billingResult.skipped && isUnauthorizedGateError(billingResult.error))
+  if (!skipSessionRefresh && unauthorized && storedSession?.refresh_token) {
+    const refreshed = await ensureFreshSupabaseSession({
+      session: storedSession,
+      storage,
+      supabaseUrl: options.supabaseUrl,
+      anonKey: options.anonKey,
+      fetchImpl: options.fetchImpl,
+      force: true
+    })
+    if (refreshed?.access_token && refreshed.access_token !== accessToken) {
+      accessToken = refreshed.access_token
+      userId = refreshed.user?.id || userId
+      storedSession = refreshed
+      ;[masterResult, billingResult] = await runFetch(accessToken)
+    }
+  }
+
   let switchEnabled = false
   let switchReadOk = false
   let billing = {
@@ -266,53 +377,28 @@ export async function loadPaymentGateSnapshot(options = {}) {
   }
   let fetchFailed = false
 
-  // 总开关与 billing/choice 无串行依赖，并行拉取以缩短冷启动。
-  // billing 只依赖 REST access_token：每日首次「有 session 但未解锁」时 isAuthed=false，
-  // 仍须拉 is_paid；否则会把「跳过 billing」的未付费空壳写入 session 缓存，
-  // onAuthed 30s 内复用后误停付费页（手动点「更新状态」force 才纠偏）。
-  const masterPromise = fetchPaymentMasterEnabled({
-    accessToken,
-    supabaseUrl: options.supabaseUrl,
-    anonKey: options.anonKey,
-    fetchImpl: options.fetchImpl
-  }).then(
-    (enabled) => ({ ok: true, enabled }),
-    () => ({ ok: false })
-  )
-  const billingPromise =
-    accessToken && userId
-      ? fetchOwnBillingSnapshot({
-          accessToken,
-          userId,
-          supabaseUrl: options.supabaseUrl,
-          anonKey: options.anonKey,
-          fetchImpl: options.fetchImpl
-        }).then(
-          (row) => ({ ok: true, row }),
-          () => ({ ok: false })
-        )
-      : Promise.resolve({ ok: true, row: null, skipped: true })
-
-  const [masterResult, billingResult] = await Promise.all([masterPromise, billingPromise])
+  const staleCache = sessionStore
+    ? await readPaymentGateSessionCache(sessionStore, userId)
+    : null
 
   if (masterResult.ok) {
     switchEnabled = masterResult.enabled === true
     switchReadOk = true
   } else {
-    // 不得把失败当成 OFF。过期缓存 / OFF 快照 / force 刷新：一律 fail-closed。
-    // 仅允许「未过期且已知 ON」的同用户缓存继续走付费判断（未付费仍挡）。
-    const stale = sessionStore
-      ? await readPaymentGateSessionCache(sessionStore, userId)
-      : null
+    // 不得把失败当成 OFF。
+    // 1) 未过期且已知 ON → 继续付费判断
+    // 2) 同用户「已放行」粘性快照 → 瞬时失败不踢成暂时不可用
+    // 3) 否则 fail-closed
     const freshOn =
-      !force &&
-      isPaymentGateCacheFresh(stale) &&
-      stale?.switchReadOk === true &&
-      stale.switchEnabled === true
+      isPaymentGateCacheFresh(staleCache) &&
+      staleCache?.switchReadOk === true &&
+      staleCache.switchEnabled === true
     if (freshOn) {
       switchEnabled = true
       switchReadOk = true
-      billing = billingFromCache(stale)
+      billing = billingFromCache(staleCache)
+    } else if (isPaymentGateStickyAllow(staleCache)) {
+      return { ...staleCache, fromCache: true, stickyAllow: true }
     } else {
       fetchFailed = true
       switchEnabled = true
@@ -323,8 +409,15 @@ export async function loadPaymentGateSnapshot(options = {}) {
     if (billingResult.ok && billingResult.row) {
       billing = billingResult.row
     } else if (!billingResult.ok) {
+      if (isPaymentGateStickyAllow(staleCache)) {
+        return { ...staleCache, fromCache: true, stickyAllow: true }
+      }
       if (switchEnabled) fetchFailed = true
     }
+  }
+
+  if (fetchFailed && isPaymentGateStickyAllow(staleCache)) {
+    return { ...staleCache, fromCache: true, stickyAllow: true }
   }
 
   const access = resolvePaymentAccess({

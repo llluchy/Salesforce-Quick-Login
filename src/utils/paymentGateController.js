@@ -30,6 +30,27 @@ export function createPaymentGateMessageHandler(options = {}) {
     let snapshot
     try {
       snapshot = await resolveSnapshot(false)
+      let decision = planPaymentToolGate(snapshot.access)
+      // 瞬时 blocked：强制再读一次（内部会刷 token + 粘性已放行缓存）
+      if (decision === 'blocked') {
+        try {
+          snapshot = await resolveSnapshot(true)
+          decision = planPaymentToolGate(snapshot.access)
+        } catch {
+          /* keep first */
+        }
+      }
+      if (decision === 'proceed') {
+        return { ok: true, snapshot, decision }
+      }
+      return {
+        ok: false,
+        snapshot,
+        decision,
+        success: false,
+        error: decision,
+        reason: snapshot.access?.reason || decision
+      }
     } catch (error) {
       // 工具入口：读门异常一律 fail-closed，不可当开关 OFF
       return {
@@ -40,18 +61,6 @@ export function createPaymentGateMessageHandler(options = {}) {
         error: 'blocked',
         reason: error?.message || 'switch_fetch_failed'
       }
-    }
-    const decision = planPaymentToolGate(snapshot.access)
-    if (decision === 'proceed') {
-      return { ok: true, snapshot, decision }
-    }
-    return {
-      ok: false,
-      snapshot,
-      decision,
-      success: false,
-      error: decision,
-      reason: snapshot.access?.reason || decision
     }
   }
 

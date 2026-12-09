@@ -77,6 +77,14 @@ export function canUnlockWithKey(verifyResult) {
   return verifyResult?.ok === true
 }
 
+/**
+ * 网络/权限导致抽检失败：不能当「钥错」，也不该毁掉当日解锁包装。
+ * 同日已验过钥后，遇此情况应静默续用，避免误踢未登录。
+ */
+export function isTransientCloudKeyFailure(verifyResult) {
+  return verifyResult?.ok === false && verifyResult?.reason === 'query_failed'
+}
+
 /** 写回云端：同样必须能解现有密文（空库放行） */
 export function canWriteWithKey(verifyResult) {
   return verifyResult?.ok === true

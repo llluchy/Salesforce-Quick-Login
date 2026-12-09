@@ -835,13 +835,23 @@ function cropImage(dataUrl, x, y, width, height) {
   }
 
   async function assertPaymentToolsAllowed() {
-    const res = await sendMsg({ action: 'getPaymentAccess' });
-    if (res && res.success === true && res.allow === true) return { ok: true };
-    const decision =
-      res?.reason === 'login_required' ? 'need-login'
-        : res?.reason === 'payment_required' ? 'need-payment'
-          : (res?.allow === false ? 'blocked' : 'blocked');
-    return { ok: false, decision, message: paymentGateMessage(decision) };
+    const mapDecision = (res) => {
+      if (res && res.success === true && res.allow === true) return { ok: true };
+      const decision =
+        res?.reason === 'login_required' ? 'need-login'
+          : res?.reason === 'payment_required' ? 'need-payment'
+            : 'blocked';
+      return { ok: false, decision, message: paymentGateMessage(decision) };
+    };
+    let gate = mapDecision(await sendMsg({ action: 'getPaymentAccess' }));
+    // 瞬时 blocked / 空响应：再刷一次，避免 SW 睡醒或过期 token 误报「暂时不可用」
+    if (!gate.ok && gate.decision === 'blocked') {
+      try {
+        await sendMsg({ action: 'refreshPaymentGate' });
+      } catch { /* ignore */ }
+      gate = mapDecision(await sendMsg({ action: 'getPaymentAccess' }));
+    }
+    return gate;
   }
 
   function openTool(toolId) {
