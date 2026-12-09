@@ -6,14 +6,22 @@ import { STORAGE_KEY_SESSION } from './constants.js'
 import { loadPaymentGateSnapshot } from './paymentGateApi.js'
 import { planPaymentToolGate, resolvePaymentAccess } from './paymentAccess.js'
 import { mergeToolFloatVisibleWithGate } from './toolFloatRailSync.js'
+import { raceWithTimeout, safeSendResponse } from './extensionMessaging.js'
 
 export const PAYMENT_GATE_ACTIONS = new Set([
   'getPaymentAccess',
   'refreshPaymentGate'
 ])
 
+/** assertToolsAllowed 默认上限：避免 SW fetch 挂死导致 message port 提前关闭 */
+export const ASSERT_TOOLS_ALLOWED_TIMEOUT_MS = 8_000
+
 export function createPaymentGateMessageHandler(options = {}) {
   const storage = options.storage || (typeof chrome !== 'undefined' ? chrome.storage : null)
+  const defaultAssertTimeoutMs =
+    typeof options.assertTimeoutMs === 'number'
+      ? options.assertTimeoutMs
+      : ASSERT_TOOLS_ALLOWED_TIMEOUT_MS
 
   async function resolveSnapshot(force = false) {
     return loadPaymentGateSnapshot({
@@ -26,7 +34,7 @@ export function createPaymentGateMessageHandler(options = {}) {
     })
   }
 
-  async function assertToolsAllowed() {
+  async function assertToolsAllowedOnce() {
     let snapshot
     try {
       snapshot = await resolveSnapshot(false)
@@ -64,6 +72,22 @@ export function createPaymentGateMessageHandler(options = {}) {
     }
   }
 
+  /**
+   * @param {{ timeoutMs?: number }} [opts]
+   */
+  async function assertToolsAllowed(opts = {}) {
+    const timeoutMs =
+      typeof opts.timeoutMs === 'number' ? opts.timeoutMs : defaultAssertTimeoutMs
+    return raceWithTimeout(assertToolsAllowedOnce(), timeoutMs, () => ({
+      ok: false,
+      snapshot: null,
+      decision: 'blocked',
+      success: false,
+      error: 'blocked',
+      reason: 'gate_timeout'
+    }))
+  }
+
   function handlePaymentGateMessage(request, _sender, sendResponse) {
     const action = request?.action
     if (!PAYMENT_GATE_ACTIONS.has(action)) return false
@@ -86,9 +110,9 @@ export function createPaymentGateMessageHandler(options = {}) {
     }
 
     run()
-      .then((result) => sendResponse(result))
+      .then((result) => safeSendResponse(sendResponse, result))
       .catch((error) =>
-        sendResponse({
+        safeSendResponse(sendResponse, {
           success: false,
           allow: false,
           error: error?.message || String(error),

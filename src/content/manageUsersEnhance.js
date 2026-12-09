@@ -15,6 +15,10 @@ import {
   isSalesforceHost,
   shouldFilterDocumentInFrame
 } from '../utils/manageUsersEnhance.js'
+import {
+  normalizeExtensionMessageError,
+  sendExtensionMessage
+} from '../utils/extensionMessaging.js'
 
 ;(function manageUsersEnhance() {
   'use strict'
@@ -68,26 +72,14 @@ import {
   }
 
   function sendMsg(payload) {
-    return new Promise((resolve) => {
-      try {
-        chrome.runtime.sendMessage(payload, (response) => {
-          if (chrome.runtime.lastError) {
-            resolve({ success: false, error: chrome.runtime.lastError.message })
-            return
-          }
-          resolve(response || { success: false, error: '' })
-        })
-      } catch (e) {
-        resolve({ success: false, error: e?.message || String(e) })
-      }
-    })
+    return sendExtensionMessage(payload)
   }
 
   function errorText(res) {
-    const err = String(res?.error || '')
+    const err = normalizeExtensionMessageError(res?.error || '')
     if (err === 'need-login') return t('paymentNeedLogin')
     if (err === 'need-payment') return t('paymentNeedPayment')
-    if (err === 'blocked') return t('paymentBlocked')
+    if (err === 'blocked' || err === 'channel') return t('paymentBlocked')
     if (res?.code === 'NO_SESSION') return t('manageUsersSearchNoSession')
     return t('manageUsersSearchFailed', [err])
   }

@@ -347,5 +347,8 @@
         "example": "need-payment"
       }
     }
+  },
+  "changeSetMessageChannelError": {
+    "message": "補助が一時的に応答しません。もう一度お試しください。"
   }
 }

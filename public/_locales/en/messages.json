@@ -347,5 +347,8 @@
         "example": "need-payment"
       }
     }
+  },
+  "changeSetMessageChannelError": {
+    "message": "Assist is temporarily unresponsive. Please try again."
   }
 }

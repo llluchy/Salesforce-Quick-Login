@@ -21,6 +21,7 @@ import {
   createPaymentGateMessageHandler,
   resolveToolFloatVisibleWithPaymentGate
 } from './src/utils/paymentGateController.js'
+import { replyAsync } from './src/utils/extensionMessaging.js'
 
 const handlePaymentGateMessage = createPaymentGateMessageHandler()
 const handleToolFloatMessage = createToolFloatMessageHandler()
@@ -353,19 +354,19 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   // 变更集助手：提交前付费门（DOM 操作本身在 content；此处只拦未授权）
+  // replyAsync 同步 return true，保持端口至 sendResponse；assert 内带超时，避免 SW 休眠/挂死关端口
   if (request.action === 'sfChangeSetAssistGate') {
-    handlePaymentGateMessage.assertToolsAllowed()
-      .then((gate) => {
-        if (!gate.ok) {
-          sendResponse({ success: false, error: gate.decision || 'blocked', reason: gate.reason })
-          return
+    return replyAsync(sendResponse, async () => {
+      const gate = await handlePaymentGateMessage.assertToolsAllowed()
+      if (!gate.ok) {
+        return {
+          success: false,
+          error: gate.decision || 'blocked',
+          reason: gate.reason
         }
-        sendResponse({ success: true })
-      })
-      .catch((error) =>
-        sendResponse({ success: false, error: error.message || String(error) })
-      )
-    return true
+      }
+      return { success: true }
+    })
   }
 
   // ManageUsers 浮动检索：只收关键字，SOQL 在此拼出；不把 sid 回给页面
@@ -375,32 +376,29 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       sendResponse({ success: true, users: [], truncated: false })
       return true
     }
-    handlePaymentGateMessage.assertToolsAllowed()
-      .then((gate) => {
-        if (!gate.ok) {
-          sendResponse({ success: false, error: gate.decision || 'blocked', reason: gate.reason })
-          return null
-        }
-        return sfRestViaSession(
+    return replyAsync(sendResponse, async () => {
+      const gate = await handlePaymentGateMessage.assertToolsAllowed()
+      if (!gate.ok) {
+        return { success: false, error: gate.decision || 'blocked', reason: gate.reason }
+      }
+      try {
+        const result = await sfRestViaSession(
           toUserSearchApiHost(request.hostname || ''),
           `/query/?q=${encodeURIComponent(soql)}`
         )
-      })
-      .then((result) => {
-        if (result == null) return
         const { users, truncated } = normalizeUserRecords(result.data?.records, {
           limit: USER_SEARCH_LIMIT
         })
-        sendResponse({ success: true, users, truncated, hostname: result.hostname })
-      })
-      .catch((error) =>
-        sendResponse({
+        return { success: true, users, truncated, hostname: result.hostname }
+      } catch (error) {
+        return {
           success: false,
           error: error.message || String(error),
-          code: error.name === 'Unauthorized' || /sid/i.test(error.message || '') ? 'NO_SESSION' : ''
-        })
-      )
-    return true
+          code:
+            error.name === 'Unauthorized' || /sid/i.test(error.message || '') ? 'NO_SESSION' : ''
+        }
+      }
+    })
   }
 
   if (request.action === 'listSfEnvironments') {

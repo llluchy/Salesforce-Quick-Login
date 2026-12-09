@@ -19,6 +19,10 @@ import {
   shouldShowChangeSetAssistant,
   trySubmitSelectedMembers
 } from '../utils/changeSetEnhance.js'
+import {
+  normalizeExtensionMessageError,
+  sendExtensionMessage
+} from '../utils/extensionMessaging.js'
 
 ;(function changeSetEnhance() {
   'use strict'
@@ -71,26 +75,15 @@ import {
   }
 
   function sendMsg(payload) {
-    return new Promise((resolve) => {
-      try {
-        chrome.runtime.sendMessage(payload, (response) => {
-          if (chrome.runtime.lastError) {
-            resolve({ success: false, error: chrome.runtime.lastError.message })
-            return
-          }
-          resolve(response || { success: false, error: '' })
-        })
-      } catch (e) {
-        resolve({ success: false, error: e?.message || String(e) })
-      }
-    })
+    return sendExtensionMessage(payload)
   }
 
   function errorText(res) {
-    const err = String(res?.error || '')
+    const err = normalizeExtensionMessageError(res?.error || res?.reason || '')
     if (err === 'need-login') return t('paymentNeedLogin')
     if (err === 'need-payment') return t('paymentNeedPayment')
     if (err === 'blocked') return t('paymentBlocked')
+    if (err === 'channel') return t('changeSetMessageChannelError')
     return t('changeSetAssistFailed', [err || 'unknown'])
   }
 

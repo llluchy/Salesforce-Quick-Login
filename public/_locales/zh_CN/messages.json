@@ -347,5 +347,8 @@
         "example": "need-payment"
       }
     }
+  },
+  "changeSetMessageChannelError": {
+    "message": "助手暂时无响应，请再试一次"
   }
 }
