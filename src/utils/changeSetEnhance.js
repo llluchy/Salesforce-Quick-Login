@@ -89,12 +89,16 @@ export function isChangeSetAddPage(pathnameOrHref) {
 }
 
 /**
- * 顶层不改 Lightning 壳表；子帧负责勾选/过滤。
- * 纯经典顶层添加页则允许本页操作。
+ * 仅允许在出站 Change Set「添加组件」白名单页改勾选/过滤。
+ * - 任意帧：路径必须是 addToChangeSet（含 LEX address 参数）
+ * - Lightning Setup 顶层壳即使 URL 带 address=addToChangeSet 也不改壳 DOM（真表在子帧）
+ * - 非添加页（含其它 Setup / ManageUsers / 出站列表详情）一律 false，避免全站误勾
  */
 export function shouldMutateChangeSetDocument(isTopFrame, pathnameOrHref) {
-  if (!isTopFrame) return true
-  return isOutboundChangeSetClassicPath(normalizePath(pathnameOrHref || ''))
+  const href = pathnameOrHref || ''
+  if (!isChangeSetAddPage(href)) return false
+  if (isTopFrame && isOutboundChangeSetPath(normalizePath(href))) return false
+  return true
 }
 
 export function tokenizeSearchQuery(query) {

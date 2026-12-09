@@ -139,7 +139,13 @@ import {
     setCountLabel()
   }
 
+  function assistantActive() {
+    return shouldShowChangeSetAssistant(currentPath()) || shouldShowChangeSetAssistant(currentHref())
+  }
+
   function syncSelectionDown() {
+    // 离开出站 Change Set 路由后禁止向任意帧回推勾选
+    if (isTop && !assistantActive()) return
     const msg = buildChangeSetMessage('syncSelection', {
       members: selectedMembers,
       query: lastQuery
@@ -182,6 +188,8 @@ import {
 
   function onPageState(data) {
     if (!isTop) return
+    // 非出站 Change Set 页忽略子帧上报，避免 Setup 全站回推勾选
+    if (!assistantActive()) return
     if (data.isAddPage) pageIsAdd = true
     const checked = Array.isArray(data.checked) ? data.checked : []
     const pageValues = Array.isArray(data.pageValues) ? data.pageValues : []
@@ -387,7 +395,7 @@ import {
         onPageState(data)
         break
       case 'membersSelected':
-        if (isTop && Array.isArray(data.members)) {
+        if (isTop && assistantActive() && Array.isArray(data.members)) {
           updateSelected(data.members)
           setStatus(t('changeSetSelectMatched', [String(data.members.length)]))
           syncSelectionDown()
@@ -408,38 +416,71 @@ import {
     }
   }
 
+  let checkboxWatchStarted = false
+  let checkboxMutationObserver = null
+  let checkboxChangeHandler = null
+
+  function stopCheckboxWatch() {
+    checkboxWatchStarted = false
+    if (selectionTimer) {
+      clearTimeout(selectionTimer)
+      selectionTimer = null
+    }
+    if (checkboxMutationObserver) {
+      try {
+        checkboxMutationObserver.disconnect()
+      } catch {
+        /* ignore */
+      }
+      checkboxMutationObserver = null
+    }
+    if (checkboxChangeHandler) {
+      try {
+        document.removeEventListener('change', checkboxChangeHandler, true)
+      } catch {
+        /* ignore */
+      }
+      checkboxChangeHandler = null
+    }
+  }
+
   function watchCheckboxChanges() {
-    if (!canMutateHere()) return
+    if (!canMutateHere()) {
+      stopCheckboxWatch()
+      return
+    }
+    if (checkboxWatchStarted) return
     const root = document.documentElement || document.body
     if (!root || typeof MutationObserver !== 'function') return
+    checkboxWatchStarted = true
     const notify = (userChange) => {
+      if (!canMutateHere()) return
       if (Date.now() < suppressNotifyUntil) return
       if (selectionTimer) clearTimeout(selectionTimer)
       selectionTimer = setTimeout(() => {
         selectionTimer = null
+        if (!canMutateHere()) return
         if (Date.now() < suppressNotifyUntil) return
         pageIsAdd = detectAddPage()
         reportPageState({ userChange: !!userChange })
       }, SELECTION_SYNC_MS)
     }
-    document.addEventListener(
-      'change',
-      (e) => {
-        const tEl = e.target
-        if (tEl && tEl.tagName === 'INPUT' && String(tEl.type || '').toLowerCase() === 'checkbox') {
-          notify(true)
-        }
-      },
-      true
-    )
+    checkboxChangeHandler = (e) => {
+      const tEl = e.target
+      if (tEl && tEl.tagName === 'INPUT' && String(tEl.type || '').toLowerCase() === 'checkbox') {
+        notify(true)
+      }
+    }
+    document.addEventListener('change', checkboxChangeHandler, true)
     try {
-      const mo = new MutationObserver(() => notify(false))
-      mo.observe(root, { childList: true, subtree: true })
+      checkboxMutationObserver = new MutationObserver(() => notify(false))
+      checkboxMutationObserver.observe(root, { childList: true, subtree: true })
     } catch {
-      /* ignore */
+      checkboxMutationObserver = null
     }
     // 初次：先向顶层要汇总勾选，再上报
     setTimeout(() => {
+      if (!canMutateHere()) return
       if (!isTop) postToTop(buildChangeSetMessage('requestSelection'))
       notify(false)
     }, 300)
@@ -750,12 +791,17 @@ import {
     if (shouldShowChangeSetAssistant(path)) {
       pageIsAdd = detectAddPage()
       ensurePanel()
-      // 向子帧要状态
+      if (canMutateHere()) watchCheckboxChanges()
+      else stopCheckboxWatch()
+      // 向子帧要状态（仅添加页子帧会响应 mutate）
       relayToChildFrames(buildChangeSetMessage('requestPageState'))
-    } else if (panelHost) {
-      removePanel()
+    } else {
+      // 离开出站 Change Set：卸条、清空选择、停观察、禁止再回推
+      if (panelHost) removePanel()
       selectedMembers = []
+      lastQuery = ''
       pageIsAdd = false
+      stopCheckboxWatch()
     }
   }
 
@@ -763,11 +809,11 @@ import {
     const data = event.data
     if (!isChangeSetMessage(data)) return
     if (data.action === 'requestPageState') {
-      reportPageState({ userChange: false })
+      if (canMutateHere()) reportPageState({ userChange: false })
       return
     }
     if (data.action === 'requestSelection' && isTop) {
-      syncSelectionDown()
+      if (assistantActive()) syncSelectionDown()
       return
     }
     onLocalMessage(data)
@@ -779,9 +825,9 @@ import {
     document.addEventListener('DOMContentLoaded', syncRoute, { once: true })
     window.addEventListener('popstate', syncRoute)
     if (canMutateHere()) watchCheckboxChanges()
-  } else {
+  } else if (canMutateHere()) {
+    // 子帧：仅添加组件白名单页才观察/上报/回推勾选
     watchCheckboxChanges()
-    // 子帧加载后主动上报
     setTimeout(reportPageState, 400)
   }
 })()

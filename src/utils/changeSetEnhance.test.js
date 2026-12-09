@@ -70,10 +70,28 @@ describe('change set path gates', () => {
     assert.equal(shouldShowChangeSetAssistant('/lightning/setup/InboundChangeSet/home'), false)
   })
 
-  it('mutates child frames always; top only on classic', () => {
-    assert.equal(shouldMutateChangeSetDocument(false, '/anything'), true)
-    assert.equal(shouldMutateChangeSetDocument(true, '/lightning/setup/OutboundChangeSet/home'), false)
+  it('mutates only addToChangeSet whitelist; never arbitrary Setup frames', () => {
+    assert.equal(shouldMutateChangeSetDocument(false, '/anything'), false)
+    assert.equal(shouldMutateChangeSetDocument(false, '/lightning/setup/ManageUsers/home'), false)
+    assert.equal(
+      shouldMutateChangeSetDocument(false, '/changemgmt/listOutboundChangeSet.apexp'),
+      false
+    )
+    assert.equal(shouldMutateChangeSetDocument(false, '/changemgmt/addToChangeSet.apexp'), true)
     assert.equal(shouldMutateChangeSetDocument(true, '/changemgmt/addToChangeSet.apexp'), true)
+    assert.equal(shouldMutateChangeSetDocument(true, '/lightning/setup/OutboundChangeSet/home'), false)
+    assert.equal(
+      shouldMutateChangeSetDocument(
+        true,
+        '/lightning/setup/OutboundChangeSet/page?address=' +
+          encodeURIComponent('/changemgmt/addToChangeSet.apexp?id=0Af')
+      ),
+      false
+    )
+    assert.equal(
+      shouldMutateChangeSetDocument(false, '/changemgmt/addToChangeSet.apexp?cid=0Af'),
+      true
+    )
   })
 
   it('accepts salesforce hosts', () => {
