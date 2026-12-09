@@ -159,6 +159,11 @@ describe('panel tool copy and wiring', () => {
     const bootGateIdx = app.indexOf('bootOverlay.visible')
     const payViewIdx = app.indexOf('v-else-if="showPaymentRequired"')
     assert.ok(bootGateIdx >= 0 && payViewIdx > bootGateIdx, 'boot overlay gate must precede payment view')
+    // 解锁后若仍需付费，再 force 刷一次（等同付费页「更新状态」），避免每日首次误停
+    assert.match(
+      app,
+      /if \(showPaymentRequired\.value\) \{\s*await refreshPaymentGate\(\{ force: true \}\)/
+    )
 
     const content = readFileSync(resolve(root, 'content.js'), 'utf8')
     assert.match(content, /data-tool="apex-log"/)

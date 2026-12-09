@@ -81,3 +81,75 @@ describe('auto payment purge disabled', () => {
     assert.equal(calls.some((u) => u.includes('ensure_own_unpaid_grace')), false)
   })
 })
+
+describe('boot payment billing with session but locked', () => {
+  function mockFetch({ isPaid = true } = {}) {
+    const calls = []
+    const fetchImpl = async (url) => {
+      calls.push(String(url))
+      if (String(url).includes('/app_config')) {
+        return new Response(JSON.stringify([{ key: 'payment_master', value: { enabled: true } }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        })
+      }
+      if (String(url).includes('/user_billing')) {
+        return new Response(
+          JSON.stringify([
+            {
+              is_paid: isPaid,
+              paid_at: isPaid ? '2026-01-01T00:00:00Z' : null,
+              deactivate_purged_at: null,
+              pay_phase_started_at: null,
+              unpaid_grace_expires_at: null,
+              unpaid_purged_at: null
+            }
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (String(url).includes('/user_metadata')) {
+        return new Response(JSON.stringify([{ payment_choice: null, payment_choice_at: null }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        })
+      }
+      throw new Error('unexpected url ' + url)
+    }
+    return { calls, fetchImpl }
+  }
+
+  it('fetches billing when accessToken present even if isAuthed=false', async () => {
+    const { calls, fetchImpl } = mockFetch({ isPaid: true })
+    const snapshot = await loadPaymentGateSnapshot({
+      force: true,
+      accessToken: 'tok',
+      userId: '00000000-0000-0000-0000-000000000001',
+      isAuthed: false,
+      fetchImpl
+    })
+
+    assert.equal(snapshot.isPaid, true)
+    assert.equal(snapshot.billingReadOk, true)
+    assert.equal(snapshot.isAuthed, false)
+    assert.equal(snapshot.access.requireLogin, true)
+    assert.equal(snapshot.access.requirePayment, false)
+    assert.equal(calls.some((u) => u.includes('/user_billing')), true)
+  })
+
+  it('without accessToken skips billing and marks unpaid', async () => {
+    const { calls, fetchImpl } = mockFetch({ isPaid: true })
+    const snapshot = await loadPaymentGateSnapshot({
+      force: true,
+      accessToken: null,
+      userId: null,
+      isAuthed: false,
+      fetchImpl,
+      storage: { local: { get: async () => ({}) }, session: null }
+    })
+
+    assert.equal(snapshot.isPaid, false)
+    assert.equal(snapshot.billingReadOk, true)
+    assert.equal(calls.some((u) => u.includes('/user_billing')), false)
+  })
+})

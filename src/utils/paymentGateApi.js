@@ -242,7 +242,12 @@ export async function loadPaymentGateSnapshot(options = {}) {
 
   if (!force && sessionStore) {
     const cached = await readPaymentGateSessionCache(sessionStore, userId)
-    if (isPaymentGateCacheFresh(cached) && cached.switchReadOk === true) {
+    // billingReadOk 缺省视为 true（兼容旧缓存）；显式 false 则不可复用
+    if (
+      isPaymentGateCacheFresh(cached) &&
+      cached.switchReadOk === true &&
+      cached.billingReadOk !== false
+    ) {
       return { ...cached, fromCache: true }
     }
   }
@@ -261,7 +266,10 @@ export async function loadPaymentGateSnapshot(options = {}) {
   }
   let fetchFailed = false
 
-  // 已登录：总开关与 billing/choice 无串行依赖，并行拉取以缩短冷启动
+  // 总开关与 billing/choice 无串行依赖，并行拉取以缩短冷启动。
+  // billing 只依赖 REST access_token：每日首次「有 session 但未解锁」时 isAuthed=false，
+  // 仍须拉 is_paid；否则会把「跳过 billing」的未付费空壳写入 session 缓存，
+  // onAuthed 30s 内复用后误停付费页（手动点「更新状态」force 才纠偏）。
   const masterPromise = fetchPaymentMasterEnabled({
     accessToken,
     supabaseUrl: options.supabaseUrl,
@@ -272,7 +280,7 @@ export async function loadPaymentGateSnapshot(options = {}) {
     () => ({ ok: false })
   )
   const billingPromise =
-    isAuthed && accessToken && userId
+    accessToken && userId
       ? fetchOwnBillingSnapshot({
           accessToken,
           userId,
@@ -326,9 +334,12 @@ export async function loadPaymentGateSnapshot(options = {}) {
     fetchFailed
   })
 
+  const billingReadOk = billingResult.skipped === true || billingResult.ok === true
+
   const snapshot = {
     switchEnabled,
     switchReadOk,
+    billingReadOk,
     isAuthed,
     isPaid: billing.isPaid === true,
     paymentChoice: billing.paymentChoice,
@@ -342,8 +353,8 @@ export async function loadPaymentGateSnapshot(options = {}) {
     fromCache: false
   }
 
-  // 仅在成功读到开关时写入缓存，避免把 fail-closed 空壳当成 last-known-good
-  if (sessionStore && switchReadOk && !fetchFailed) {
+  // 仅在成功读到开关且 billing 未失败时写入缓存，避免把「跳过/失败」空壳当成 last-known-good
+  if (sessionStore && switchReadOk && !fetchFailed && billingReadOk) {
     await writePaymentGateSessionCache(sessionStore, snapshot, userId)
   }
 

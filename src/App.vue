@@ -1160,6 +1160,10 @@ const onAuthed = async () => {
     await refreshPaymentGate({ force: gateAge < 0 || gateAge >= PAYMENT_GATE_BOOT_REUSE_MS })
     // 若与 onMounted 的 force 竞态被取代，再 join 一次最新结果，避免误判付费墙
     await refreshPaymentGate({ force: false })
+    // 每日首次：启动时可能尚未解锁；若仍判需付费，再 force 一次（等同付费页「更新状态」）
+    if (showPaymentRequired.value) {
+      await refreshPaymentGate({ force: true })
+    }
   } catch (e) {
     syncLog.error('刷新收费门失败', e)
   }
