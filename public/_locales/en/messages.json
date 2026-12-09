@@ -248,22 +248,22 @@
     "message": "Filter"
   },
   "changeSetSelectMatches": {
-    "message": "Select matches"
+    "message": "Add matches"
   },
   "changeSetAddSelected": {
     "message": "Add to Change Set"
   },
   "changeSetFilterClear": {
-    "message": "Clear"
+    "message": "Clear list"
   },
   "changeSetAssistantHintList": {
-    "message": "Open an outbound Change Set Add page to multi-page select and add once"
+    "message": "Open an outbound Change Set Add page; checks go into the assist list for one add"
   },
   "changeSetAssistantHintAdd": {
-    "message": "Filter or page through and check members; selections persist across pages, then Add"
+    "message": "Check items or add matches; listed items are hidden from the page, then Add"
   },
   "changeSetSelectedCount": {
-    "message": "$COUNT$ selected (kept across pages)",
+    "message": "List: $COUNT$",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -272,13 +272,28 @@
     }
   },
   "changeSetSelectedReady": {
-    "message": "$COUNT$ items ready — click Add to Change Set once",
+    "message": "List has $COUNT$ items — click Add to Change Set once",
     "placeholders": {
       "count": {
         "content": "$1",
         "example": "12"
       }
     }
+  },
+  "changeSetListRemove": {
+    "message": "Remove"
+  },
+  "changeSetListRemoveAria": {
+    "message": "Remove $NAME$ from the list",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Account"
+      }
+    }
+  },
+  "changeSetListItemRemoved": {
+    "message": "Removed from the list"
   },
   "changeSetSearchMatched": {
     "message": "Matched $MATCHED$ / $TOTAL$ rows on this page",
@@ -303,7 +318,7 @@
     "message": "No selectable component rows yet (not on Add page or still loading)"
   },
   "changeSetSelectMatched": {
-    "message": "Checked $COUNT$ on this page and saved to the selection",
+    "message": "Added $COUNT$ from this page to the list",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -312,19 +327,19 @@
     }
   },
   "changeSetSelectSent": {
-    "message": "Select request sent to the Add page"
+    "message": "Add-to-list request sent to the Add page"
   },
   "changeSetSelectionCleared": {
-    "message": "Cleared saved selection"
+    "message": "Cleared the list"
   },
   "changeSetNothingSelected": {
-    "message": "No components selected yet"
+    "message": "The list is empty"
   },
   "changeSetAdding": {
-    "message": "Submitting via the official Add flow…"
+    "message": "Submitting the list via the official Add flow…"
   },
   "changeSetAddTriggered": {
-    "message": "Submitted $COUNT$ items ($INJECTED$ from other pages)",
+    "message": "Submitted $COUNT$ from the list ($INJECTED$ from other pages)",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -337,7 +352,7 @@
     }
   },
   "changeSetAddFallback": {
-    "message": "Could not auto-submit — click the official Add to Change Set (page checks and saved selection are kept when possible)"
+    "message": "Could not auto-submit — click the official Add to Change Set (the assist list is kept)"
   },
   "changeSetAssistFailed": {
     "message": "Change Set assist unavailable: $ERROR$",

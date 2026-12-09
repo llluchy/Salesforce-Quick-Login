@@ -1,12 +1,10 @@
 /**
- * 出站变更集 Setup：浮动助手条 + 添加页跨页勾选保留 / 关键字筛选 / 一次提交。
- * 顶层挂条；子帧（及纯经典顶层）负责读勾选、过滤、注入隐藏域并点官方「添加到变更集」。
+ * 出站变更集 Setup：浮动助手条 + 内部清单 + 添加页关键字筛选 / 一次提交。
+ * 顶层维护内部 List（真相源）；子帧入选后推入 List，翻页筛除已入选项，不回推官方 checkbox。
  */
 import {
   CHANGE_SET_HOST_ID,
-  CHANGE_SET_MSG_SOURCE,
-  applyMemberRowFilter,
-  applySavedSelectionToPage,
+  applyChangeSetRowView,
   buildChangeSetMessage,
   collectChangeSetMembers,
   isChangeSetAddPage,
@@ -17,7 +15,8 @@ import {
   selectMatchingMembers,
   shouldMutateChangeSetDocument,
   shouldShowChangeSetAssistant,
-  trySubmitSelectedMembers
+  trySubmitSelectedMembers,
+  uncheckMembersOnPage
 } from '../utils/changeSetEnhance.js'
 import {
   normalizeExtensionMessageError,
@@ -40,6 +39,7 @@ import {
   let statusEl = null
   let inputEl = null
   let countEl = null
+  let listEl = null
   let panelOpen = false
   let debounceTimer = null
   let selectionTimer = null
@@ -96,6 +96,44 @@ import {
     countEl.textContent = t('changeSetSelectedCount', [String(selectedMembers.length)])
   }
 
+  function shortLabel(member) {
+    const raw = String(member?.label || member?.value || '').replace(/\s+/g, ' ').trim()
+    if (!raw) return member?.value || ''
+    return raw.length > 72 ? `${raw.slice(0, 70)}…` : raw
+  }
+
+  function renderList() {
+    if (!listEl) return
+    listEl.replaceChildren()
+    if (!selectedMembers.length) {
+      listEl.hidden = true
+      return
+    }
+    listEl.hidden = false
+    for (const member of selectedMembers) {
+      const row = document.createElement('div')
+      row.className = 'item'
+      row.dataset.value = member.value
+
+      const text = document.createElement('span')
+      text.className = 'item-label'
+      text.textContent = shortLabel(member)
+      text.title = String(member.label || member.value)
+
+      const removeBtn = document.createElement('button')
+      removeBtn.type = 'button'
+      removeBtn.className = 'item-remove'
+      removeBtn.dataset.act = 'remove'
+      removeBtn.dataset.value = member.value
+      removeBtn.textContent = t('changeSetListRemove')
+      removeBtn.setAttribute('aria-label', t('changeSetListRemoveAria', [shortLabel(member)]))
+
+      row.appendChild(text)
+      row.appendChild(removeBtn)
+      listEl.appendChild(row)
+    }
+  }
+
   function canMutateHere() {
     return shouldMutateChangeSetDocument(isTop, currentHref() || currentPath())
   }
@@ -123,50 +161,38 @@ import {
     }
   }
 
-  function broadcast(message) {
-    if (isTop) {
-      relayToChildFrames(message)
-      onLocalMessage(message)
-      return
-    }
-    postToTop(message)
-  }
-
   function updateSelected(members, { replace = false, removeValues = [] } = {}) {
     selectedMembers = replace
       ? mergeMemberSelections([], members)
       : mergeMemberSelections(selectedMembers, members, { removeValues })
     setCountLabel()
+    renderList()
   }
 
   function assistantActive() {
     return shouldShowChangeSetAssistant(currentPath()) || shouldShowChangeSetAssistant(currentHref())
   }
 
-  function syncSelectionDown() {
-    // 离开出站 Change Set 路由后禁止向任意帧回推勾选
+  /** 下发内部清单：子帧只筛除已选项 + 关键字，不回勾官方 checkbox */
+  function syncListFilterDown() {
     if (isTop && !assistantActive()) return
-    const msg = buildChangeSetMessage('syncSelection', {
+    const msg = buildChangeSetMessage('syncListFilter', {
       members: selectedMembers,
       query: lastQuery
     })
     relayToChildFrames(msg)
-    if (canMutateHere()) onSyncSelection(msg)
+    if (canMutateHere()) onSyncListFilter(msg)
   }
 
-  function onSyncSelection(data) {
+  function onSyncListFilter(data) {
     if (!canMutateHere()) return
     suppressNotifyUntil = Date.now() + 700
-    if (Array.isArray(data.members)) {
-      // 子帧只应用勾选；顶层 selectedMembers 仍是真相源
-      applySavedSelectionToPage(
-        document.documentElement || document.body,
-        data.members.map((m) => m.value)
-      )
-    }
-    if (typeof data.query === 'string') {
-      applyMemberRowFilter(document.documentElement || document.body, data.query)
-    }
+    const listed = Array.isArray(data.members) ? data.members : []
+    const query = typeof data.query === 'string' ? data.query : lastQuery
+    applyChangeSetRowView(document.documentElement || document.body, {
+      query,
+      listedValues: listed
+    })
   }
 
   function reportPageState(opts = {}) {
@@ -188,20 +214,14 @@ import {
 
   function onPageState(data) {
     if (!isTop) return
-    // 非出站 Change Set 页忽略子帧上报，避免 Setup 全站回推勾选
     if (!assistantActive()) return
     if (data.isAddPage) pageIsAdd = true
     const checked = Array.isArray(data.checked) ? data.checked : []
-    const pageValues = Array.isArray(data.pageValues) ? data.pageValues : []
-    // 仅在用户改勾选时按本页差分删除；Mutation/翻页上报只合并已勾并回推，避免未回填前误删
-    if (data.userChange) {
-      const checkedKeys = new Set(checked.map((m) => String(m?.value || '')))
-      const removeValues = pageValues.filter((v) => v && !checkedKeys.has(v))
-      updateSelected(checked, { removeValues })
-    } else if (checked.length) {
+    // 用户勾选 → 推入内部清单；翻页/Mutation 不上报勾选当真相，只刷新筛除
+    if (data.userChange && checked.length) {
       updateSelected(checked)
     }
-    syncSelectionDown()
+    syncListFilterDown()
     refreshHint()
   }
 
@@ -219,18 +239,27 @@ import {
   }
 
   function applySearchLocal(query) {
-    if (!canMutateHere()) return { matched: 0, hidden: 0, total: 0 }
+    if (!canMutateHere()) return { matched: 0, hidden: 0, total: 0, listedHidden: 0 }
     const root = document.documentElement || document.body
-    return applyMemberRowFilter(root, query)
+    return applyChangeSetRowView(root, {
+      query,
+      listedValues: isTop ? selectedMembers : undefined
+    })
   }
 
   function runSearch(query) {
     lastQuery = String(query || '').trim()
-    const msg = buildChangeSetMessage('applySearch', { query: lastQuery })
+    const msg = buildChangeSetMessage('applySearch', {
+      query: lastQuery,
+      members: selectedMembers
+    })
     if (isTop) {
       relayToChildFrames(msg)
       if (canMutateHere()) {
-        const stats = applySearchLocal(lastQuery)
+        const stats = applyChangeSetRowView(document.documentElement || document.body, {
+          query: lastQuery,
+          listedValues: selectedMembers
+        })
         if (!lastQuery) setStatus(t('changeSetSearchCleared'))
         else if (stats.total <= 0) setStatus(t('changeSetNoRows'))
         else setStatus(t('changeSetSearchMatched', [String(stats.matched), String(stats.total)]))
@@ -267,8 +296,12 @@ import {
         suppressNotifyUntil = Date.now() + 700
         const picked = selectMatchingMembers(document.documentElement || document.body, lastQuery)
         updateSelected(picked)
+        uncheckMembersOnPage(
+          document.documentElement || document.body,
+          picked.map((m) => m.value)
+        )
         setStatus(t('changeSetSelectMatched', [String(picked.length)]))
-        syncSelectionDown()
+        syncListFilterDown()
       } else {
         setStatus(t('changeSetSelectSent'))
       }
@@ -277,36 +310,45 @@ import {
     if (!canMutateHere()) return
     suppressNotifyUntil = Date.now() + 700
     const picked = selectMatchingMembers(document.documentElement || document.body, lastQuery)
+    uncheckMembersOnPage(
+      document.documentElement || document.body,
+      picked.map((m) => m.value)
+    )
     postToTop(buildChangeSetMessage('membersSelected', { members: picked }))
+  }
+
+  function removeFromList(value) {
+    if (!value) return
+    updateSelected([], { removeValues: [value] })
+    setStatus(t('changeSetListItemRemoved'))
+    syncListFilterDown()
+    refreshHint()
   }
 
   function clearSelection() {
     selectedMembers = []
     setCountLabel()
+    renderList()
     const msg = buildChangeSetMessage('clearSelection')
     if (isTop) {
       relayToChildFrames(msg)
-      if (canMutateHere()) clearLocalChecks()
+      if (canMutateHere()) {
+        suppressNotifyUntil = Date.now() + 700
+        applyChangeSetRowView(document.documentElement || document.body, {
+          query: '',
+          listedValues: []
+        })
+      }
       setStatus(t('changeSetSelectionCleared'))
       return
     }
-    clearLocalChecks()
-  }
-
-  function clearLocalChecks() {
-    if (!canMutateHere()) return
-    const root = document.documentElement || document.body
-    const { checkboxes } = collectChangeSetMembers(root)
-    for (const cb of checkboxes) {
-      if (!cb?.checked) continue
-      try {
-        cb.checked = false
-        cb.dispatchEvent?.(new Event('change', { bubbles: true }))
-      } catch {
-        /* ignore */
-      }
+    if (canMutateHere()) {
+      suppressNotifyUntil = Date.now() + 700
+      applyChangeSetRowView(document.documentElement || document.body, {
+        query: '',
+        listedValues: []
+      })
     }
-    applyMemberRowFilter(root, '')
   }
 
   async function addSelected() {
@@ -331,7 +373,6 @@ import {
       handleSubmitResult(result)
       return
     }
-    // 等待子帧回报；超时则提示手点
     const pendingLabel = t('changeSetAdding')
     setTimeout(() => {
       if (statusEl && statusEl.textContent === pendingLabel) {
@@ -361,11 +402,18 @@ import {
   function onLocalMessage(data) {
     if (!isChangeSetMessage(data)) return
     switch (data.action) {
-      case 'syncSelection':
-        onSyncSelection(data)
+      case 'syncListFilter':
+      case 'syncSelection': // 旧消息名兼容：只筛除，不回勾
+        onSyncListFilter(data)
         break
       case 'applySearch':
-        if (canMutateHere()) applySearchLocal(data.query || '')
+        if (canMutateHere()) {
+          const listed = Array.isArray(data.members) ? data.members : []
+          applyChangeSetRowView(document.documentElement || document.body, {
+            query: data.query || '',
+            listedValues: listed
+          })
+        }
         break
       case 'selectMatches':
         if (canMutateHere()) {
@@ -374,12 +422,21 @@ import {
             document.documentElement || document.body,
             data.query || ''
           )
+          uncheckMembersOnPage(
+            document.documentElement || document.body,
+            picked.map((m) => m.value)
+          )
           postToTop(buildChangeSetMessage('membersSelected', { members: picked }))
         }
         break
       case 'clearSelection':
         suppressNotifyUntil = Date.now() + 700
-        clearLocalChecks()
+        if (canMutateHere()) {
+          applyChangeSetRowView(document.documentElement || document.body, {
+            query: '',
+            listedValues: []
+          })
+        }
         break
       case 'submitSelected':
         if (canMutateHere()) {
@@ -398,7 +455,7 @@ import {
         if (isTop && assistantActive() && Array.isArray(data.members)) {
           updateSelected(data.members)
           setStatus(t('changeSetSelectMatched', [String(data.members.length)]))
-          syncSelectionDown()
+          syncListFilterDown()
         }
         break
       case 'searchResult':
@@ -417,7 +474,7 @@ import {
   }
 
   let checkboxWatchStarted = false
-  let checkboxMutationObserver = null
+  let pageMutationObserver = null
   let checkboxChangeHandler = null
 
   function stopCheckboxWatch() {
@@ -426,13 +483,13 @@ import {
       clearTimeout(selectionTimer)
       selectionTimer = null
     }
-    if (checkboxMutationObserver) {
+    if (pageMutationObserver) {
       try {
-        checkboxMutationObserver.disconnect()
+        pageMutationObserver.disconnect()
       } catch {
         /* ignore */
       }
-      checkboxMutationObserver = null
+      pageMutationObserver = null
     }
     if (checkboxChangeHandler) {
       try {
@@ -453,7 +510,8 @@ import {
     const root = document.documentElement || document.body
     if (!root || typeof MutationObserver !== 'function') return
     checkboxWatchStarted = true
-    const notify = (userChange) => {
+
+    const notifyUserChange = () => {
       if (!canMutateHere()) return
       if (Date.now() < suppressNotifyUntil) return
       if (selectionTimer) clearTimeout(selectionTimer)
@@ -462,27 +520,47 @@ import {
         if (!canMutateHere()) return
         if (Date.now() < suppressNotifyUntil) return
         pageIsAdd = detectAddPage()
-        reportPageState({ userChange: !!userChange })
+        reportPageState({ userChange: true })
       }, SELECTION_SYNC_MS)
     }
+
+    const refreshListedFilter = () => {
+      if (!canMutateHere()) return
+      if (Date.now() < suppressNotifyUntil) return
+      if (selectionTimer) clearTimeout(selectionTimer)
+      selectionTimer = setTimeout(() => {
+        selectionTimer = null
+        if (!canMutateHere()) return
+        if (Date.now() < suppressNotifyUntil) return
+        pageIsAdd = detectAddPage()
+        // 翻页/DOM 变更：只重新筛除，不把官方勾选当真相、不回勾
+        if (isTop) {
+          syncListFilterDown()
+        } else {
+          postToTop(buildChangeSetMessage('requestListFilter'))
+          reportPageState({ userChange: false })
+        }
+      }, SELECTION_SYNC_MS)
+    }
+
     checkboxChangeHandler = (e) => {
       const tEl = e.target
       if (tEl && tEl.tagName === 'INPUT' && String(tEl.type || '').toLowerCase() === 'checkbox') {
-        notify(true)
+        notifyUserChange()
       }
     }
     document.addEventListener('change', checkboxChangeHandler, true)
     try {
-      checkboxMutationObserver = new MutationObserver(() => notify(false))
-      checkboxMutationObserver.observe(root, { childList: true, subtree: true })
+      // 仅用于翻页后重新筛除已入清单项；禁止强制勾官方框
+      pageMutationObserver = new MutationObserver(() => refreshListedFilter())
+      pageMutationObserver.observe(root, { childList: true, subtree: true })
     } catch {
-      checkboxMutationObserver = null
+      pageMutationObserver = null
     }
-    // 初次：先向顶层要汇总勾选，再上报
     setTimeout(() => {
       if (!canMutateHere()) return
-      if (!isTop) postToTop(buildChangeSetMessage('requestSelection'))
-      notify(false)
+      if (!isTop) postToTop(buildChangeSetMessage('requestListFilter'))
+      refreshListedFilter()
     }, 300)
   }
 
@@ -525,6 +603,7 @@ import {
     statusEl = null
     inputEl = null
     countEl = null
+    listEl = null
     panelOpen = false
   }
 
@@ -539,6 +618,7 @@ import {
     const label = shadow.querySelector('.label')
     statusEl = shadow.querySelector('.status')
     countEl = shadow.querySelector('.count')
+    listEl = shadow.querySelector('.list')
     inputEl = search
 
     label.textContent = t('changeSetFilterLabel')
@@ -553,6 +633,7 @@ import {
     toggle.textContent = t('changeSetFilterToggle')
     toggle.setAttribute('aria-controls', 'sf-ql-cs-panel')
     setCountLabel()
+    renderList()
     refreshHint()
 
     const stop = (e) => {
@@ -587,6 +668,12 @@ import {
       clearSelection()
       runSearch('')
     })
+    listEl?.addEventListener('click', (e) => {
+      const btn = e.target?.closest?.('[data-act="remove"]')
+      if (!btn) return
+      stop(e)
+      removeFromList(btn.dataset.value)
+    })
     search.addEventListener('input', () => scheduleSearch(search.value))
     search.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -618,10 +705,12 @@ import {
       statusEl = root.querySelector('.status')
       inputEl = root.querySelector('.search')
       countEl = root.querySelector('.count')
+      listEl = root.querySelector('.list')
       const shell = root.querySelector('.shell')
       if (shell) shell.style.alignItems = 'flex-end'
       panelOpen = !!(shell && shell.dataset.open === '1')
       setCountLabel()
+      renderList()
       return
     }
 
@@ -740,6 +829,47 @@ import {
           font-weight: 600;
           color: #0f766e;
         }
+        .list {
+          flex: 1 1 100%;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          max-height: 160px;
+          overflow: auto;
+          padding: 2px 0;
+        }
+        .list[hidden] { display: none; }
+        .item {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 4px 6px;
+          border-radius: 6px;
+          background: #f8fafc;
+          border: 1px solid #e2e8f0;
+        }
+        .item-label {
+          flex: 1 1 auto;
+          min-width: 0;
+          font-size: 12px;
+          color: #334155;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .item-remove {
+          flex: 0 0 auto;
+          height: 24px;
+          padding: 0 8px;
+          border-radius: 6px;
+          border: 1px solid #cbd5e1;
+          background: #fff;
+          color: #475569;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .item-remove:hover { background: #f1f5f9; }
         .status {
           flex: 1 1 100%;
           font-size: 12px;
@@ -762,6 +892,7 @@ import {
           <button type="button" class="btn primary" data-act="add"></button>
           <button type="button" class="btn secondary" data-act="clear"></button>
           <div class="count" aria-live="polite"></div>
+          <div class="list" hidden aria-live="polite"></div>
           <div class="status" aria-live="polite"></div>
         </div>
       </div>
@@ -793,10 +924,9 @@ import {
       ensurePanel()
       if (canMutateHere()) watchCheckboxChanges()
       else stopCheckboxWatch()
-      // 向子帧要状态（仅添加页子帧会响应 mutate）
       relayToChildFrames(buildChangeSetMessage('requestPageState'))
+      syncListFilterDown()
     } else {
-      // 离开出站 Change Set：卸条、清空选择、停观察、禁止再回推
       if (panelHost) removePanel()
       selectedMembers = []
       lastQuery = ''
@@ -812,8 +942,12 @@ import {
       if (canMutateHere()) reportPageState({ userChange: false })
       return
     }
-    if (data.action === 'requestSelection' && isTop) {
-      if (assistantActive()) syncSelectionDown()
+    if (
+      (data.action === 'requestListFilter' || data.action === 'requestSelection') &&
+      isTop
+    ) {
+      // requestSelection 旧名兼容：只下发筛除，不回勾
+      if (assistantActive()) syncListFilterDown()
       return
     }
     onLocalMessage(data)
@@ -826,7 +960,6 @@ import {
     window.addEventListener('popstate', syncRoute)
     if (canMutateHere()) watchCheckboxChanges()
   } else if (canMutateHere()) {
-    // 子帧：仅添加组件白名单页才观察/上报/回推勾选
     watchCheckboxChanges()
     setTimeout(reportPageState, 400)
   }

@@ -248,22 +248,22 @@
     "message": "絞り込み"
   },
   "changeSetSelectMatches": {
-    "message": "一致を選択"
+    "message": "一致をリストへ"
   },
   "changeSetAddSelected": {
     "message": "変更セットに追加"
   },
   "changeSetFilterClear": {
-    "message": "クリア"
+    "message": "リストをクリア"
   },
   "changeSetAssistantHintList": {
-    "message": "送信変更セットの「追加」ページで、ページをまたいで選択し一度に追加できます"
+    "message": "送信変更セットの「追加」ページでチェックすると補助リストに入り、一度に追加できます"
   },
   "changeSetAssistantHintAdd": {
-    "message": "絞り込みやページ移動で選択；選択はページ間で保持され、「変更セットに追加」でまとめて送信"
+    "message": "チェックまたは一致をリストへ；リスト済みはページから除外され、「変更セットに追加」で送信"
   },
   "changeSetSelectedCount": {
-    "message": "$COUNT$ 件選択中（ページ間保持）",
+    "message": "リスト $COUNT$ 件",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -272,13 +272,28 @@
     }
   },
   "changeSetSelectedReady": {
-    "message": "$COUNT$ 件を集計済み。「変更セットに追加」で一度に送信できます",
+    "message": "リストに $COUNT$ 件あります。「変更セットに追加」で一度に送信できます",
     "placeholders": {
       "count": {
         "content": "$1",
         "example": "12"
       }
     }
+  },
+  "changeSetListRemove": {
+    "message": "削除"
+  },
+  "changeSetListRemoveAria": {
+    "message": "リストから $NAME$ を削除",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Account"
+      }
+    }
+  },
+  "changeSetListItemRemoved": {
+    "message": "リストから削除しました"
   },
   "changeSetSearchMatched": {
     "message": "当ページ $MATCHED$ / $TOTAL$ 行が一致",
@@ -303,7 +318,7 @@
     "message": "選択可能なコンポーネント行がありません（追加ページ以外、または読込中）"
   },
   "changeSetSelectMatched": {
-    "message": "当ページで $COUNT$ 件を選択し集計に保存しました",
+    "message": "当ページの $COUNT$ 件をリストに追加しました",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -312,19 +327,19 @@
     }
   },
   "changeSetSelectSent": {
-    "message": "追加ページへ選択リクエストを送信しました"
+    "message": "追加ページへリスト追加リクエストを送信しました"
   },
   "changeSetSelectionCleared": {
-    "message": "保存した選択をクリアしました"
+    "message": "リストをクリアしました"
   },
   "changeSetNothingSelected": {
-    "message": "まだコンポーネントが選択されていません"
+    "message": "リストは空です"
   },
   "changeSetAdding": {
-    "message": "公式の追加フローへ送信中…"
+    "message": "リストを公式の追加フローへ送信中…"
   },
   "changeSetAddTriggered": {
-    "message": "$COUNT$ 件を送信しました（他ページ分 $INJECTED$ 件）",
+    "message": "リストから $COUNT$ 件を送信しました（他ページ分 $INJECTED$ 件）",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -337,7 +352,7 @@
     }
   },
   "changeSetAddFallback": {
-    "message": "自動送信できませんでした。公式の「変更セットに追加」を手動で押してください（当ページの選択と集計は可能な限り保持）"
+    "message": "自動送信できませんでした。公式の「変更セットに追加」を手動で押してください（補助リストは保持されます）"
   },
   "changeSetAssistFailed": {
     "message": "変更セット補助を利用できません：$ERROR$",

@@ -248,22 +248,22 @@
     "message": "筛选"
   },
   "changeSetSelectMatches": {
-    "message": "勾选命中"
+    "message": "选入清单"
   },
   "changeSetAddSelected": {
     "message": "加入变更集"
   },
   "changeSetFilterClear": {
-    "message": "清除"
+    "message": "清空清单"
   },
   "changeSetAssistantHintList": {
-    "message": "打开某个出站变更集的「添加」页后，可跨页勾选并一次加入"
+    "message": "打开某个出站变更集的「添加」页后，勾选会进入助手清单，可一次加入"
   },
   "changeSetAssistantHintAdd": {
-    "message": "筛选或翻页勾选成员；已选会跨页保留，再点「加入变更集」"
+    "message": "勾选或选入清单；已选项会从页面筛除，再点「加入变更集」"
   },
   "changeSetSelectedCount": {
-    "message": "已选 $COUNT$ 项（跨页保留）",
+    "message": "清单 $COUNT$ 项",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -272,13 +272,28 @@
     }
   },
   "changeSetSelectedReady": {
-    "message": "已汇总 $COUNT$ 项，可点「加入变更集」一次提交",
+    "message": "清单已有 $COUNT$ 项，可点「加入变更集」一次提交",
     "placeholders": {
       "count": {
         "content": "$1",
         "example": "12"
       }
     }
+  },
+  "changeSetListRemove": {
+    "message": "移除"
+  },
+  "changeSetListRemoveAria": {
+    "message": "从清单移除 $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Account"
+      }
+    }
+  },
+  "changeSetListItemRemoved": {
+    "message": "已从清单移除"
   },
   "changeSetSearchMatched": {
     "message": "当前页命中 $MATCHED$ / $TOTAL$ 行",
@@ -303,7 +318,7 @@
     "message": "当前未见可勾选的组件行（可能不在添加页或仍在加载）"
   },
   "changeSetSelectMatched": {
-    "message": "已勾选当前页 $COUNT$ 项并记入汇总",
+    "message": "已将当前页 $COUNT$ 项选入清单",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -312,19 +327,19 @@
     }
   },
   "changeSetSelectSent": {
-    "message": "已向添加页发送勾选请求"
+    "message": "已向添加页发送选入请求"
   },
   "changeSetSelectionCleared": {
-    "message": "已清除汇总勾选"
+    "message": "已清空清单"
   },
   "changeSetNothingSelected": {
-    "message": "还没有勾选任何组件"
+    "message": "清单里还没有组件"
   },
   "changeSetAdding": {
-    "message": "正在提交到官方添加流程…"
+    "message": "正在按清单提交到官方添加流程…"
   },
   "changeSetAddTriggered": {
-    "message": "已提交 $COUNT$ 项（其中跨页补交 $INJECTED$ 项）",
+    "message": "已按清单提交 $COUNT$ 项（其中跨页补交 $INJECTED$ 项）",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -337,7 +352,7 @@
     }
   },
   "changeSetAddFallback": {
-    "message": "未能自动提交，请用手点官方「添加到变更集」（当前页勾选与跨页汇总仍会尽量保留）"
+    "message": "未能自动提交，请用手点官方「添加到变更集」（助手清单仍保留）"
   },
   "changeSetAssistFailed": {
     "message": "变更集助手不可用：$ERROR$",

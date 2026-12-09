@@ -12,8 +12,10 @@ import {
   memberFromCheckbox,
   collectChangeSetMembers,
   applyMemberRowFilter,
+  applyChangeSetRowView,
   selectMatchingMembers,
   applySavedSelectionToPage,
+  uncheckMembersOnPage,
   readCheckedMembers,
   mergeMemberSelections,
   inferCheckboxName,
@@ -26,6 +28,7 @@ import {
   isExtensionOverlayHost,
   CHANGE_SET_HOST_ID,
   CHANGE_SET_ROW_FLAG,
+  CHANGE_SET_LISTED_FLAG,
   CHANGE_SET_INJECT_FLAG,
   normalizeMemberKey
 } from './changeSetEnhance.js'
@@ -298,6 +301,40 @@ describe('DOM member collect / filter / select', () => {
     assert.equal(rows[0].getAttribute(CHANGE_SET_ROW_FLAG), null)
   })
 
+  it('hides internal-list members without re-checking them', () => {
+    const { root, rows, checkboxes } = buildAddPage()
+    checkboxes[0].checked = true
+    const stats = applyChangeSetRowView(root, {
+      query: '',
+      listedValues: [{ value: 'Account', label: 'Account', name: 'ids' }]
+    })
+    assert.equal(stats.listedHidden, 1)
+    assert.equal(rows[0].style.display, 'none')
+    assert.equal(rows[0].getAttribute(CHANGE_SET_LISTED_FLAG), '1')
+    assert.equal(checkboxes[0].checked, false)
+    assert.equal(rows[1].style.display, '')
+    assert.equal(rows[2].style.display, '')
+
+    const restored = applyChangeSetRowView(root, { query: '', listedValues: [] })
+    assert.equal(restored.listedHidden, 0)
+    assert.equal(rows[0].getAttribute(CHANGE_SET_LISTED_FLAG), null)
+    assert.equal(rows[0].style.display, '')
+  })
+
+  it('combines keyword filter with listed-member hiding', () => {
+    const { root, rows } = buildAddPage()
+    const stats = applyChangeSetRowView(root, {
+      query: 'CustomObject',
+      listedValues: ['Contact']
+    })
+    assert.equal(stats.listedHidden, 1)
+    assert.equal(stats.matched, 1)
+    assert.equal(rows[0].style.display, '')
+    assert.equal(rows[1].getAttribute(CHANGE_SET_LISTED_FLAG), '1')
+    assert.equal(rows[2].style.display, 'none')
+    assert.equal(rows[2].getAttribute(CHANGE_SET_ROW_FLAG), '1')
+  })
+
   it('selectMatchingMembers checks visible matches', () => {
     const { root, checkboxes } = buildAddPage()
     const selected = selectMatchingMembers(root, 'Contact')
@@ -305,6 +342,17 @@ describe('DOM member collect / filter / select', () => {
     assert.equal(selected[0].value, 'Contact')
     assert.equal(checkboxes[1].checked, true)
     assert.equal(checkboxes[0].checked, false)
+  })
+
+  it('uncheckMembersOnPage clears official checks', () => {
+    const { root, checkboxes } = buildAddPage()
+    checkboxes[0].checked = true
+    checkboxes[2].checked = true
+    assert.equal(uncheckMembersOnPage(root, ['Account']), 1)
+    assert.equal(checkboxes[0].checked, false)
+    assert.equal(checkboxes[2].checked, true)
+    assert.equal(uncheckMembersOnPage(root), 1)
+    assert.equal(checkboxes[2].checked, false)
   })
 
   it('applies saved selection and reads checked members', () => {
@@ -364,9 +412,9 @@ describe('inject and submit', () => {
 
 describe('messages', () => {
   it('builds and detects change set messages', () => {
-    const msg = buildChangeSetMessage('syncSelection', { members: [] })
+    const msg = buildChangeSetMessage('syncListFilter', { members: [] })
     assert.equal(isChangeSetMessage(msg), true)
-    assert.equal(isChangeSetMessage(msg, 'syncSelection'), true)
+    assert.equal(isChangeSetMessage(msg, 'syncListFilter'), true)
     assert.equal(isChangeSetMessage(msg, 'other'), false)
     assert.equal(isChangeSetMessage({ source: 'x' }), false)
   })

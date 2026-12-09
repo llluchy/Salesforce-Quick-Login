@@ -1,11 +1,13 @@
 /**
- * 出站变更集助手：路径识别、添加页勾选解析、跨页勾选汇总、提交前补隐藏域。
+ * 出站变更集助手：路径识别、添加页成员解析、内部清单、提交前补隐藏域。
+ * 真相源是插件内部 List，不靠回推官方 checkbox；翻页时筛除已入清单项。
  * 不代点上传；失败时由 content 提示改用手点官方。
  */
 
 export const CHANGE_SET_MSG_SOURCE = 'sf-ql-change-set'
 export const CHANGE_SET_HOST_ID = 'sf-ql-change-set-float'
 export const CHANGE_SET_ROW_FLAG = 'data-sf-ql-cs-filter'
+export const CHANGE_SET_LISTED_FLAG = 'data-sf-ql-cs-listed'
 export const CHANGE_SET_INJECT_FLAG = 'data-sf-ql-cs-inject'
 export const TOOL_FLOAT_RAIL_HOST_ID = 'sf-ql-tool-float-rail'
 export const MANAGE_USERS_HOST_ID = 'sf-ql-manage-users-float'
@@ -208,50 +210,136 @@ export function collectChangeSetMembers(root) {
   return { members, checkboxes }
 }
 
+function toValueKeySet(values) {
+  const want = new Set()
+  for (const v of values || []) {
+    const raw = typeof v === 'object' && v ? v.value : v
+    const key = normalizeMemberKey(raw)
+    if (key) want.add(key)
+  }
+  return want
+}
+
+function setRowHidden(row, hidden, flag) {
+  if (!row || !row.style) return
+  if (hidden) {
+    row.style.display = 'none'
+    row.setAttribute?.(flag, '1')
+  } else if (row.getAttribute?.(flag) === '1') {
+    row.style.removeProperty('display')
+    row.removeAttribute(flag)
+  }
+}
+
 /**
- * 按关键字显示/隐藏成员行；query 空则清除过滤。
- * @returns {{ matched: number, hidden: number, total: number }}
+ * 取消官方勾选（不删内部清单）。用于入清单后清掉页面勾、或提交前整理。
+ * @param {ParentNode} root
+ * @param {Iterable<string>|ChangeSetMember[]|null} [values] 空/省略 = 本页全部成员
+ * @returns {number} 取消勾选的数量
  */
-export function applyMemberRowFilter(root, query) {
-  const { checkboxes } = collectChangeSetMembers(root)
+export function uncheckMembersOnPage(root, values) {
+  const limit = values == null ? null : toValueKeySet(values)
+  const { checkboxes, members } = collectChangeSetMembers(root)
+  let n = 0
+  for (let i = 0; i < checkboxes.length; i++) {
+    const cb = checkboxes[i]
+    const member = members[i]
+    if (!cb || !member) continue
+    if (limit && !limit.has(normalizeMemberKey(member.value))) continue
+    if (!cb.checked) continue
+    try {
+      cb.checked = false
+      cb.dispatchEvent?.(new Event('change', { bubbles: true }))
+      n += 1
+    } catch {
+      try {
+        cb.checked = false
+        n += 1
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return n
+}
+
+/**
+ * 按关键字 + 内部清单显示/隐藏成员行。
+ * 已在清单中的行一律筛除（用户只看到未选过的）；关键字再筛剩余行。
+ * @param {ParentNode} root
+ * @param {{ query?: string, listedValues?: Iterable<string>|ChangeSetMember[] }} [opts]
+ * @returns {{ matched: number, hidden: number, listedHidden: number, total: number }}
+ */
+export function applyChangeSetRowView(root, opts = {}) {
+  const query = opts.query ?? ''
+  const listed = toValueKeySet(opts.listedValues)
+  const { checkboxes, members } = collectChangeSetMembers(root)
   const filtering = String(query || '').trim().length > 0
   let matched = 0
   let hidden = 0
+  let listedHidden = 0
 
-  for (const cb of checkboxes) {
+  for (let i = 0; i < checkboxes.length; i++) {
+    const cb = checkboxes[i]
+    const member = members[i]
     let row = null
     try {
-      row = cb.closest?.('tr')
+      row = cb?.closest?.('tr')
     } catch {
       row = null
     }
+    const inList = !!(member && listed.has(normalizeMemberKey(member.value)))
+    if (inList) {
+      listedHidden += 1
+      hidden += 1
+      if (cb?.checked) {
+        try {
+          cb.checked = false
+        } catch {
+          /* ignore */
+        }
+      }
+      if (row?.style) {
+        row.style.display = 'none'
+        row.setAttribute?.(CHANGE_SET_LISTED_FLAG, '1')
+        row.removeAttribute?.(CHANGE_SET_ROW_FLAG)
+      }
+      continue
+    }
+    if (row?.getAttribute?.(CHANGE_SET_LISTED_FLAG) === '1') {
+      row.removeAttribute(CHANGE_SET_LISTED_FLAG)
+      row.style.removeProperty('display')
+    }
     if (!row || !row.style) {
-      if (filtering) matched += 1
+      if (!filtering) matched += 1
+      else matched += 1
       continue
     }
     if (!filtering) {
-      if (row.getAttribute?.(CHANGE_SET_ROW_FLAG) === '1') {
-        row.style.removeProperty('display')
-        row.removeAttribute(CHANGE_SET_ROW_FLAG)
-      }
+      setRowHidden(row, false, CHANGE_SET_ROW_FLAG)
       matched += 1
       continue
     }
     const text = String(row.textContent || '')
     if (rowMatchesQuery(text, query)) {
       matched += 1
-      if (row.getAttribute?.(CHANGE_SET_ROW_FLAG) === '1') {
-        row.style.removeProperty('display')
-        row.removeAttribute(CHANGE_SET_ROW_FLAG)
-      }
+      setRowHidden(row, false, CHANGE_SET_ROW_FLAG)
     } else {
       hidden += 1
-      row.style.display = 'none'
-      row.setAttribute?.(CHANGE_SET_ROW_FLAG, '1')
+      setRowHidden(row, true, CHANGE_SET_ROW_FLAG)
     }
   }
 
-  return { matched, hidden, total: checkboxes.length }
+  return { matched, hidden, listedHidden, total: checkboxes.length }
+}
+
+/**
+ * 按关键字显示/隐藏成员行；query 空则清除关键字过滤（不影响清单筛除，请用 applyChangeSetRowView）。
+ * @returns {{ matched: number, hidden: number, total: number }}
+ */
+export function applyMemberRowFilter(root, query) {
+  const stats = applyChangeSetRowView(root, { query, listedValues: [] })
+  return { matched: stats.matched, hidden: stats.hidden, total: stats.total }
 }
 
 /**
@@ -525,7 +613,9 @@ export function injectMissingSelectionFields(form, selectedMembers, root) {
 }
 
 /**
- * 尝试驱动官方添加：勾当前页 → 注入跨页隐藏域 → 点官方按钮。
+ * 按内部清单驱动官方添加（仅提交瞬间）：
+ * 当前页命中项临时勾上 + 跨页项注入隐藏域 + 点官方按钮。
+ * 不把官方 checkbox 当作跨页真相源。
  * @returns {{ ok: boolean, reason: string, injected: number, applied: number, selectedCount: number }}
  */
 export function trySubmitSelectedMembers(root, selectedMembers) {
@@ -533,6 +623,7 @@ export function trySubmitSelectedMembers(root, selectedMembers) {
   if (!list.length) {
     return { ok: false, reason: 'empty', injected: 0, applied: 0, selectedCount: 0 }
   }
+  // 提交瞬间驱动当前页勾选；清单本身仍是唯一真相源
   const apply = applySavedSelectionToPage(
     root,
     list.map((m) => m.value)
