@@ -16,18 +16,22 @@ export function shouldRemountRail(railVisible) {
  * 根据 getToolFloatVisible 响应当前回显状态。
  * - success + visible → 采用结果
  * - success + loginRequired 且当前已显示 → 保持显示（防误判/抖动卸栏；登出靠广播 false）
+ * - success + loginRequired 且未知（null）→ 保持 null（勿钉死 false；等解锁广播/下次同步）
+ * - success + loginRequired 且已明确 false → 保持 false
  * - 失败 / 空响应 → 已明确 false 保持 false；否则倾向显示（null/true → true）
  * @param {boolean | null} previousVisible
  * @param {{ success?: boolean, visible?: boolean, loginRequired?: boolean } | null | undefined} res
- * @returns {boolean}
+ * @returns {boolean | null}
  */
 export function nextRailVisibleFromSyncResponse(previousVisible, res) {
   if (!res || res.success !== true) {
     if (previousVisible === false) return false
     return true
   }
-  if (res.visible !== true && res.loginRequired && previousVisible === true) {
-    return true
+  if (res.visible !== true && res.loginRequired) {
+    if (previousVisible === true) return true
+    if (previousVisible === false) return false
+    return null
   }
   return res.visible === true
 }

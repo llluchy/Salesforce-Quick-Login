@@ -1,4 +1,11 @@
 import { SESSION_KEY_LOGGED_IN, STORAGE_KEY_SESSION } from './constants.js'
+import {
+  DAY_UNLOCK_STORAGE_KEY,
+  isDayUnlockPackValid,
+  isSameUnlockDay,
+  localCalendarDate,
+  SESSION_KEY_UNLOCK_DAY
+} from './dayUnlockKey.js'
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabaseConfig.js'
 import { ensureFreshSupabaseSession } from './supabaseSessionRefresh.js'
 import {
@@ -13,7 +20,8 @@ const ACTIONS = new Set([
   'getToolFloatVisible',
   'setToolFloatSession',
   'applyToolFloatCloud',
-  'toolFloatSignedOut'
+  'toolFloatSignedOut',
+  'publishToolFloatVisibility'
 ])
 
 const FLOAT_TAB_URLS = [
@@ -63,12 +71,39 @@ export function createToolFloatMessageHandler(options = {}) {
     fetchImpl: options.fetchImpl
   }))
 
+  async function hydrateSessionUnlockFlag() {
+    try {
+      if (!storage.session?.set) return
+      await storage.session.set({
+        [SESSION_KEY_LOGGED_IN]: true,
+        [SESSION_KEY_UNLOCK_DAY]: localCalendarDate()
+      })
+    } catch {
+      /* session 写失败不挡判定 */
+    }
+  }
+
+  /**
+   * 扩展已解锁：session 旗 或 当日 local 解锁包装（浏览器重启后 session 清空但同日仍免密）。
+   * 不削弱日界/密码验钥：包装仅在当日成功验钥后写入。
+   */
   async function isExtensionUnlocked() {
     try {
       const area = storage.session
-      if (!area?.get) return false
-      const data = await area.get(SESSION_KEY_LOGGED_IN)
-      return data?.[SESSION_KEY_LOGGED_IN] === true
+      if (area?.get) {
+        const data = await area.get([SESSION_KEY_LOGGED_IN, SESSION_KEY_UNLOCK_DAY])
+        if (data?.[SESSION_KEY_LOGGED_IN] === true) {
+          const day = data?.[SESSION_KEY_UNLOCK_DAY]
+          // 有日标记则须仍是今天；无日标记（旧会话）仍认旗，由 Side Panel 日界清理兜底
+          if (!day || isSameUnlockDay(day)) return true
+        }
+      }
+      const local = await storage.local.get(DAY_UNLOCK_STORAGE_KEY)
+      if (isDayUnlockPackValid(local?.[DAY_UNLOCK_STORAGE_KEY])) {
+        await hydrateSessionUnlockFlag()
+        return true
+      }
+      return false
     } catch {
       return false
     }
@@ -78,7 +113,7 @@ export function createToolFloatMessageHandler(options = {}) {
     const data = await storage.local.get(STORAGE_KEY_SESSION)
     let session = data?.[STORAGE_KEY_SESSION]
     if (!session?.access_token || !session?.user?.id) return null
-    // 仅有持久 Supabase session 不够：侧栏停在解锁页时不算已登录
+    // 仅有持久 Supabase session 不够：侧栏停在解锁页且无当日包装时不算已登录
     if (!(await isExtensionUnlocked())) return null
     // 静默续期，避免过期 token 把已解锁用户打成 loginRequired
     try {
@@ -137,6 +172,15 @@ export function createToolFloatMessageHandler(options = {}) {
     }
   }
 
+  /** 解锁/启动后把当前偏好广播给已开 SF 页，避免必须拨设置开关才出现 */
+  async function publishVisibility() {
+    const result = await getVisible()
+    if (result.success && !result.loginRequired && typeof result.visible === 'boolean') {
+      await broadcast(result.visible)
+    }
+    return result
+  }
+
   async function setSession(visible) {
     const auth = await resolveAuth()
     if (auth) return getVisible()
@@ -162,6 +206,7 @@ export function createToolFloatMessageHandler(options = {}) {
 
     const run = async () => {
       if (action === 'getToolFloatVisible') return getVisible()
+      if (action === 'publishToolFloatVisibility') return publishVisibility()
       if (action === 'setToolFloatSession') {
         const result = await setSession(request.visible)
         if (result.success) await broadcast(result.visible)
@@ -187,5 +232,6 @@ export function createToolFloatMessageHandler(options = {}) {
   handleToolFloatMessage.setSession = setSession
   handleToolFloatMessage.applyCloud = applyCloud
   handleToolFloatMessage.signedOut = signedOut
+  handleToolFloatMessage.publishVisibility = publishVisibility
   return handleToolFloatMessage
 }

@@ -269,8 +269,24 @@ import {
   getPaymentMasterEnabled,
   supabaseAppConfigIo
 } from './utils/paymentMaster'
+import {
+  DAY_UNLOCK_STORAGE_KEY,
+  isDayUnlockPackValid
+} from './utils/dayUnlockKey.js'
 
 const { t } = useI18n()
+
+/** 解锁成功后把浮动栏偏好推到已开 SF 页（无需用户去设置拨开关） */
+function publishToolFloatVisibility() {
+  try {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return
+    chrome.runtime.sendMessage({ action: 'publishToolFloatVisibility' }, () => {
+      void chrome.runtime.lastError
+    })
+  } catch {
+    /* ignore */
+  }
+}
 const { loadEnvironments, saveEnvironments, deleteEnvironment, loadTrashedEnvironments, restoreEnvironment, loadGroups, saveGroups, deleteGroup } = useStorage()
 const { isAuthed, getCryptoKeyRaw, currentUser, getSession, getUnlockStatus } = useAuth()
 const { login, fillTotpCode } = useLogin()
@@ -1173,6 +1189,8 @@ const onAuthed = async () => {
     // 仅清 UI 列表；付费制不以 local 为业务真相源（migrate 只读一次性遗留键）
     environments.value = []
     groups.value = []
+    // 已解锁：仍广播浮动栏（点击工具仍走付费门）
+    publishToolFloatVisibility()
     try {
       await nextTick()
       await refreshPaymentGates()
@@ -1200,6 +1218,7 @@ const onAuthed = async () => {
   } catch (e) {
     syncLog.warn('payment gates refresh failed', e?.message || e)
   } finally {
+    publishToolFloatVisibility()
     _dataLoadDone = true
     hideBoot()
     _onAuthedRunning = false
@@ -1305,14 +1324,20 @@ onMounted(async () => {
       if (!_dataLoadDone) {
         showBoot(t('boot.restored'), t('boot.restoredDetail'))
       }
+      // watch(onAuthed) 也会 publish；此处再推一次，覆盖「页面早于侧栏打开」的竞态
+      publishToolFloatVisibility()
     } else {
       // 需要登录/解锁：关闭遮罩，显示 AuthScreen
       hideBoot()
-      // 同日 session 解锁旗仍在时不要广播卸栏（瞬时验钥/网络失败不应踢掉浮动钮）
+      // 同日解锁材料仍在时不要广播卸栏（瞬时验钥/网络失败不应踢掉浮动钮）
       let stillSessionUnlocked = false
       try {
         const sess = await chrome.storage?.session?.get?.('sf_isLoggedIn')
         stillSessionUnlocked = sess?.sf_isLoggedIn === true
+        if (!stillSessionUnlocked) {
+          const local = await chrome.storage?.local?.get?.(DAY_UNLOCK_STORAGE_KEY)
+          stillSessionUnlocked = isDayUnlockPackValid(local?.[DAY_UNLOCK_STORAGE_KEY])
+        }
       } catch { /* ignore */ }
       if (!stillSessionUnlocked) {
         try {

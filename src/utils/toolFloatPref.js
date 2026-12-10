@@ -126,14 +126,21 @@ export async function readOrInsertShowToolFloat(io, userId) {
   if (selected.data && typeof selected.data.show_tool_float === 'boolean') {
     return selected.data.show_tool_float
   }
+  // 行已在但字段空/异常：写回默认 true（与 DB default 一致），避免启动永远读不到
+  if (selected.data) {
+    return writeShowToolFloat(io, userId, true)
+  }
   const inserted = await io.insertOwn(userId)
   if (inserted.error?.code === '23505') {
     const again = await io.selectOwn(userId)
     if (again.error) throw toError(again.error)
-    if (!again.data || typeof again.data.show_tool_float !== 'boolean') {
-      throw toError({ message: 'user_metadata missing' })
+    if (again.data && typeof again.data.show_tool_float === 'boolean') {
+      return again.data.show_tool_float
     }
-    return again.data.show_tool_float
+    if (again.data) {
+      return writeShowToolFloat(io, userId, true)
+    }
+    throw toError({ message: 'user_metadata missing' })
   }
   if (inserted.error) throw toError(inserted.error)
   if (!inserted.data || typeof inserted.data.show_tool_float !== 'boolean') {

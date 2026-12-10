@@ -1658,7 +1658,15 @@ function cropImage(dataUrl, x, y, width, height) {
       return;
     }
     // 侧栏已广播显示后，短暂 loginRequired/误判不要立刻卸栏；真正登出走 toolFloatVisibility:false
-    if (res.visible !== true && res.loginRequired && railVisible === true) {
+    // 冷注入未知态遇到 loginRequired：勿钉成 false（否则同日已解锁也要去设置拨开关才出栏）
+    if (res.visible !== true && res.loginRequired) {
+      if (railVisible === true) {
+        remountRailIfMissing();
+        return;
+      }
+      if (railVisible === false) {
+        return;
+      }
       remountRailIfMissing();
       return;
     }

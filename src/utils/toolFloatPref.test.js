@@ -4,6 +4,11 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { SESSION_KEY_LOGGED_IN, STORAGE_KEY_SESSION } from './constants.js'
+import {
+  DAY_UNLOCK_STORAGE_KEY,
+  localCalendarDate,
+  SESSION_KEY_UNLOCK_DAY
+} from './dayUnlockKey.js'
 import { createToolFloatMessageHandler } from './toolFloatController.js'
 import {
   TOOL_FLOAT_SESSION_KEY,
@@ -314,6 +319,40 @@ describe('logged-in cloud value', () => {
     assert.equal(result.loginRequired, true)
   })
 
+  it('unlocks via same-day local pack without sf_isLoggedIn and can publish to open tabs', async () => {
+    const store = createMetadataStore()
+    await readOrInsertShowToolFloat(store.io(USER_A), USER_A)
+    const guard = createGuardedStorage()
+    guard.localData[STORAGE_KEY_SESSION] = authSession(USER_A)
+    guard.localData[DAY_UNLOCK_STORAGE_KEY] = {
+      date: localCalendarDate(),
+      jwk: { k: 'day-master', kty: 'oct' }
+    }
+    const broadcasts = []
+    const handle = handlerFor(guard, store, (visible) => {
+      broadcasts.push(visible)
+    })
+    const shown = await handle.getVisible()
+    assert.deepEqual(shown, { success: true, visible: true, source: 'cloud' })
+    assert.equal(guard.session.data[SESSION_KEY_LOGGED_IN], true)
+    assert.equal(guard.session.data[SESSION_KEY_UNLOCK_DAY], localCalendarDate())
+
+    const published = await new Promise((resolve) => {
+      handle({ action: 'publishToolFloatVisibility' }, {}, resolve)
+    })
+    assert.equal(published.success, true)
+    assert.equal(published.visible, true)
+    assert.deepEqual(broadcasts, [true])
+  })
+
+  it('repairs user_metadata row when show_tool_float is missing', async () => {
+    const store = createMetadataStore()
+    store.rows.set(USER_A, { user_id: USER_A, show_tool_float: null })
+    const fixed = await readOrInsertShowToolFloat(store.io(USER_A), USER_A)
+    assert.equal(fixed, true)
+    assert.equal(store.rows.get(USER_A).show_tool_float, true)
+  })
+
   it('shares one cloud row across two session areas', async () => {
     const store = createMetadataStore()
     const first = createGuardedStorage()
@@ -507,7 +546,10 @@ describe('i18n and wiring', () => {
     const pref = readFileSync(resolve(root, 'src/utils/toolFloatPref.js'), 'utf8')
     const controller = readFileSync(resolve(root, 'src/utils/toolFloatController.js'), 'utf8')
     assert.match(controller, /SESSION_KEY_LOGGED_IN/)
+    assert.match(controller, /DAY_UNLOCK_STORAGE_KEY/)
+    assert.match(controller, /publishToolFloatVisibility/)
     assert.match(controller, /loginRequired/)
+    assert.match(app, /publishToolFloatVisibility/)
     const composable = readFileSync(resolve(root, 'src/composables/useToolFloat.js'), 'utf8')
     for (const src of [pref, controller, composable]) {
       assert.doesNotMatch(src, /chrome\.storage\.local\.set|chrome\.storage\.sync|storage\.sync/)

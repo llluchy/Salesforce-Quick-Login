@@ -33,8 +33,13 @@ describe('nextRailVisibleFromSyncResponse', () => {
       true
     )
     assert.equal(
-      nextRailVisibleFromSyncResponse(null, { success: true, visible: false, loginRequired: true }),
+      nextRailVisibleFromSyncResponse(false, { success: true, visible: false, loginRequired: true }),
       false
+    )
+    // 冷注入未知态不要钉死 false，等解锁后同步/广播
+    assert.equal(
+      nextRailVisibleFromSyncResponse(null, { success: true, visible: false, loginRequired: true }),
+      null
     )
   })
 })
