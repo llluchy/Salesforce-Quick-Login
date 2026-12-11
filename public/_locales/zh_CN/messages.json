@@ -134,6 +134,9 @@
   "paymentBlocked": {
     "message": "暂时不可用，请稍后重试"
   },
+  "toolsDeviceWarn": {
+    "message": "检测到账号曾在其他设备或网络登录。主界面需重新登录；小工具今日仍可用。"
+  },
   "paymentContactLabel": {
     "message": "疑问 / 联系"
   },

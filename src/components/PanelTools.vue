@@ -30,6 +30,10 @@ import {
 } from '../utils/panelTools.js'
 import { planPaymentToolGate } from '../utils/paymentAccess.js'
 import { usePaymentGate } from '../composables/usePaymentGate.js'
+import {
+  hasValidToolsDayTicket,
+  readToolsDeviceWarn
+} from '../utils/toolsDayTicket.js'
 
 defineProps({
   variant: {
@@ -123,23 +127,33 @@ async function openTool(toolId) {
   busy.value = true
   notice.value = ''
   try {
-    try {
-      await refreshPaymentGate()
-    } catch {
-      /* fail-closed via access */
+    // 有小工具当日票则不强制刷云；设备/IP 警告可提示但不停用
+    const ticketOk = await hasValidToolsDayTicket()
+    if (!ticketOk) {
+      try {
+        await refreshPaymentGate()
+      } catch {
+        /* fail-closed via access */
+      }
+      const gate = planPaymentToolGate(access.value)
+      if (gate === 'need-login') {
+        notice.value = t('toolsHub.needLogin')
+        return
+      }
+      if (gate === 'need-payment') {
+        notice.value = t('toolsHub.needPayment')
+        return
+      }
+      if (gate === 'blocked') {
+        // 刷新间隙可能刚有票
+        if (!(await hasValidToolsDayTicket())) {
+          notice.value = t('toolsHub.blocked')
+          return
+        }
+      }
     }
-    const gate = planPaymentToolGate(access.value)
-    if (gate === 'need-login') {
-      notice.value = t('toolsHub.needLogin')
-      return
-    }
-    if (gate === 'need-payment') {
-      notice.value = t('toolsHub.needPayment')
-      return
-    }
-    if (gate === 'blocked') {
-      notice.value = t('toolsHub.blocked')
-      return
+    if (await readToolsDeviceWarn()) {
+      notice.value = t('toolsHub.deviceWarn')
     }
 
     const tab = await queryActiveTab()

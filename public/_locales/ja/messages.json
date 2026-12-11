@@ -134,6 +134,9 @@
   "paymentBlocked": {
     "message": "一時的に利用できません。しばらくしてから再試行してください"
   },
+  "toolsDeviceWarn": {
+    "message": "このアカウントは別のデバイスまたはネットワークからログインされました。メイン画面は再ログインが必要ですが、ツールは本日中引き続き利用できます。"
+  },
   "paymentContactLabel": {
     "message": "お問い合わせ"
   },

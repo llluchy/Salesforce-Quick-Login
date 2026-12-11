@@ -60,7 +60,11 @@ export const LOCAL_KEYS_KEPT_ON_LOGOUT = [
   '__sf_login_count',
   'sfql_apex_environments',
   'sfql_apex_active_env',
-  'sfql_apex_tracked_users'
+  'sfql_apex_tracked_users',
+  // 小工具当日票 / 设备警告：不随 clearLocalAccountSecrets 清掉；
+  // 主动退出由 signOut → revokeToolsDayTicket 吊销；设备不符路径要保留。
+  '__sf_tools_day_ticket',
+  '__sf_tools_device_warn'
 ]
 
 export const SESSION_KEYS_KEPT_ON_LOGOUT = [

@@ -134,6 +134,9 @@
   "paymentBlocked": {
     "message": "Unavailable. Please try again later"
   },
+  "toolsDeviceWarn": {
+    "message": "This account signed in from another device or network. Sign in again for the main panel; tools remain available today."
+  },
   "paymentContactLabel": {
     "message": "Questions / contact"
   },

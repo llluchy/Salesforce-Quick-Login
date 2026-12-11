@@ -12,6 +12,7 @@ import {
   loadPaymentGateSnapshot
 } from '../utils/paymentGateApi.js'
 import { resolvePaymentAccess } from '../utils/paymentAccess.js'
+import { syncToolsDayTicketFromMainGate } from '../utils/toolsDayTicket.js'
 
 /** Purge 后清本机环境列表缓存；保留扩展登录 session，以便仍能看到付费页。 */
 async function clearLocalEnvCacheOnly() {
@@ -135,6 +136,16 @@ export function usePaymentGate() {
           return snapshot
         }
         applySnapshot(snapshot)
+        // 主界面：放行签发小工具当日票；强制云检确认未付费则吊销
+        try {
+          await syncToolsDayTicketFromMainGate({
+            snapshot,
+            userId: userId || currentUser.value?.id || null,
+            force: options.force === true
+          })
+        } catch {
+          /* 票务失败不挡主界面 */
+        }
         return snapshot
       } finally {
         // 仅清自己的槽位；勿把更新的 force 请求的 _inflight 置空

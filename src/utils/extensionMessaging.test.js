@@ -173,7 +173,9 @@ describe('assertToolsAllowed timeout', () => {
       assertTimeoutMs: 1000,
       storage: {
         local: {
-          get: async () => ({})
+          get: async () => ({}),
+          set: async () => {},
+          remove: async () => {}
         },
         session: {
           get: async () => ({}),
@@ -204,4 +206,45 @@ describe('assertToolsAllowed timeout', () => {
     assert.equal(gate.decision, 'proceed')
     assert.equal(gate.snapshot?.access?.reason, PAYMENT_GATE_REASONS.ALLOWED)
   })
+
+  it('proceeds via tools day ticket without cloud when ticket is valid', async () => {
+    const { localCalendarDate } = await import('./dayUnlockKey.js')
+    const { TOOLS_DAY_TICKET_KEY } = await import('./toolsDayTicket.js')
+    const today = localCalendarDate()
+    let fetchCalls = 0
+    const localData = {
+      [TOOLS_DAY_TICKET_KEY]: { date: today, userId: 'ticket-user', issuedAt: 1 }
+    }
+    const handler = createPaymentGateMessageHandler({
+      assertTimeoutMs: 1000,
+      storage: {
+        local: {
+          get: async (keys) => {
+            const list = keys == null ? Object.keys(localData) : Array.isArray(keys) ? keys : [keys]
+            const out = {}
+            for (const key of list) {
+              if (Object.prototype.hasOwnProperty.call(localData, key)) out[key] = localData[key]
+            }
+            return out
+          },
+          set: async (obj) => Object.assign(localData, obj),
+          remove: async () => {}
+        },
+        session: {
+          get: async () => ({}),
+          set: async () => {}
+        }
+      },
+      fetchImpl: async () => {
+        fetchCalls += 1
+        throw new Error('network should not be required')
+      }
+    })
+    const gate = await handler.assertToolsAllowed()
+    assert.equal(gate.ok, true)
+    assert.equal(gate.decision, 'proceed')
+    assert.equal(gate.via, 'tools_day_ticket')
+    assert.equal(fetchCalls, 0)
+  })
+
 })

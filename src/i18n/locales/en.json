@@ -480,7 +480,8 @@
     "openFailed": "Could not open it. Try again.",
     "needLogin": "Sign in to the extension first",
     "needPayment": "Payment required",
-    "blocked": "Unavailable. Please try again later"
+    "blocked": "Unavailable. Please try again later",
+    "deviceWarn": "This account signed in from another device or network. Sign in again for the main panel; tools remain available today."
   },
   "toolWindow": {
     "preview": "Preview",

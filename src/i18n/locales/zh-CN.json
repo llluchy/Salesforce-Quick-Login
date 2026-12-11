@@ -480,7 +480,8 @@
     "openFailed": "暂时打不开，请重试。",
     "needLogin": "请先登录扩展账号",
     "needPayment": "请先完成付费",
-    "blocked": "暂时不可用，请稍后重试"
+    "blocked": "暂时不可用，请稍后重试",
+    "deviceWarn": "检测到账号曾在其他设备或网络登录。主界面需重新登录；小工具今日仍可用。"
   },
   "toolWindow": {
     "preview": "预览",

@@ -980,6 +980,11 @@ async function resetToolFloatAfterLogout() {
 async function signOut() {
   isLoading.value = true
   try {
+    // 主动退出：吊销小工具当日票（设备不符路径不走这里，票可保留）
+    try {
+      const { revokeToolsDayTicket } = await import('../utils/toolsDayTicket.js')
+      await revokeToolsDayTicket()
+    } catch { /* ignore */ }
     // 先丢掉后台手里的登录副本和浮动栏会话覆盖，再结束 Supabase session。
     // 这样退出后的读取不会把云端 show_tool_float 抄进 session。
     await clearSessionFromBg()
@@ -1054,6 +1059,11 @@ async function getSession() {
 
     if (!deviceCheck.matched) {
       log('登录设备环境不匹配，强制下线')
+      // 主界面硬拦；小工具当日票不在 clearLocalAccountSecrets 内，保留并只打警告
+      try {
+        const { setToolsDeviceWarn } = await import('../utils/toolsDayTicket.js')
+        await setToolsDeviceWarn(true)
+      } catch { /* ignore */ }
       try {
         await clearSessionFromBg()
         await resetLocaleAfterLogout()
@@ -1070,6 +1080,11 @@ async function getSession() {
       await clearUnlockRecord()
       await clearCryptoKey()
       await clearSessionKeys()
+      // 登出清理后再钉一次警告旗（防并发覆盖）
+      try {
+        const { setToolsDeviceWarn } = await import('../utils/toolsDayTicket.js')
+        await setToolsDeviceWarn(true)
+      } catch { /* ignore */ }
       const previousSummary = formatLoginDeviceSummary(deviceCheck.previous)
       authError.value = previousSummary
         ? t('auth.deviceMismatchWithDetail', { detail: previousSummary })

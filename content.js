@@ -834,9 +834,17 @@ function cropImage(dataUrl, x, y, width, height) {
       : 'Unavailable';
   }
 
+  function toolsDeviceWarnMessage() {
+    return (typeof chrome !== 'undefined' && chrome.i18n?.getMessage)
+      ? (chrome.i18n.getMessage('toolsDeviceWarn') || '')
+      : '';
+  }
+
   async function assertPaymentToolsAllowed() {
     const mapDecision = (res) => {
-      if (res && res.success === true && res.allow === true) return { ok: true };
+      if (res && res.success === true && res.allow === true) {
+        return { ok: true, deviceWarn: res.deviceWarn === true, via: res.via || null };
+      }
       const decision =
         res?.reason === 'login_required' ? 'need-login'
           : res?.reason === 'payment_required' ? 'need-payment'
@@ -844,7 +852,7 @@ function cropImage(dataUrl, x, y, width, height) {
       return { ok: false, decision, message: paymentGateMessage(decision) };
     };
     let gate = mapDecision(await sendMsg({ action: 'getPaymentAccess' }));
-    // 瞬时 blocked / 空响应：再刷一次，避免 SW 睡醒或过期 token 误报「暂时不可用」
+    // 有当日票则不再强制刷云；仅瞬时 blocked 时再刷一次
     if (!gate.ok && gate.decision === 'blocked') {
       try {
         await sendMsg({ action: 'refreshPaymentGate' });
@@ -859,6 +867,12 @@ function cropImage(dataUrl, x, y, width, height) {
       if (!gate.ok) {
         try { window.alert(gate.message); } catch { /* ignore */ }
         return;
+      }
+      if (gate.deviceWarn) {
+        const warn = toolsDeviceWarnMessage();
+        if (warn) {
+          try { window.alert(warn); } catch { /* ignore */ }
+        }
       }
       sendMsg({
         action: 'openToolWindow',

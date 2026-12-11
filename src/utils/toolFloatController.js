@@ -6,6 +6,7 @@ import {
   localCalendarDate,
   SESSION_KEY_UNLOCK_DAY
 } from './dayUnlockKey.js'
+import { hasValidToolsDayTicket } from './toolsDayTicket.js'
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabaseConfig.js'
 import { ensureFreshSupabaseSession } from './supabaseSessionRefresh.js'
 import {
@@ -132,8 +133,16 @@ export function createToolFloatMessageHandler(options = {}) {
 
   async function getVisible() {
     const auth = await resolveAuth()
-    // 未登录 / 未解锁：不注入页面浮动工具入口
+    // 未登录 / 未解锁：若仍有小工具当日票（如设备不符硬拦主界面后），继续画栏
     if (!auth) {
+      if (await hasValidToolsDayTicket(storage)) {
+        return {
+          success: true,
+          visible: true,
+          source: 'tools_day_ticket',
+          loginRequired: false
+        }
+      }
       return { success: true, visible: false, source: 'session', loginRequired: true }
     }
     try {

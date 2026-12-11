@@ -76,7 +76,9 @@ function sampleLocal() {
     __sf_login_count: 3,
     sfql_apex_environments: { 'org.my.salesforce.com': { username: 'sf-user' } },
     sfql_apex_active_env: 'org.my.salesforce.com',
-    sfql_apex_tracked_users: { 'org.my.salesforce.com': ['005xx'] }
+    sfql_apex_tracked_users: { 'org.my.salesforce.com': ['005xx'] },
+    __sf_tools_day_ticket: { date: '2026-11-11', userId: 'user-1', issuedAt: 1 },
+    __sf_tools_device_warn: { date: '2026-11-11', at: 1 }
   }
 }
 
