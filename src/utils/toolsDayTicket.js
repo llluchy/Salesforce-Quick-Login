@@ -6,7 +6,7 @@
  * 吊销：主窗口强制云检确认未付费/退款，或用户主动退出。
  * 设备/IP 不符：不吊销；仅打警告旗，小工具可继续用。
  *
- * TEMP: tools day ticket debug — issue/revoke/deviceWarn 会写滚动日志，便于侧栏诊断；拆除时去掉 debug import 与调用。
+ * TEMP: tools day ticket debug — issue/revoke/deviceWarn 会写滚动日志，便于页面浮栏诊断；拆除时去掉 debug import 与调用。
  */
 
 import { localCalendarDate } from './dayUnlockKey.js'

@@ -150,9 +150,9 @@ describe('panel tool copy and wiring', () => {
     const auth = readFileSync(resolve(root, 'src/components/AuthScreen.vue'), 'utf8')
     assert.doesNotMatch(auth, /PanelTools/)
     const app = readFileSync(resolve(root, 'src/App.vue'), 'utf8')
-    // 关掉栏也能开工具：主面板挂三钮；TEMP debug 紧挨其后
+    // 关掉栏也能开工具：主面板挂三钮；TEMP debug 改挂网页浮栏（content.js），不在 Panel
     assert.match(app, /<PanelTools variant="app" \/>/)
-    assert.match(app, /<ToolsDayTicketDebug \/>/)
+    assert.doesNotMatch(app, /ToolsDayTicketDebug/)
     assert.match(app, /PaymentRequiredView/)
     assert.match(app, /showPaymentRequired/)
     // 启动白底期间不挂载付款页/主页，避免检查间隙闪付款检查页
@@ -175,6 +175,9 @@ describe('panel tool copy and wiring', () => {
     assert.match(content, /if \(state\.toolId\) openTool\(state\.toolId\)/)
     assert.match(content, /action === 'openObjectSearch'/)
     assert.match(content, /action !== 'toolFloatVisibility'/)
+    // TEMP：日票 debug 挂浮栏三钮旁
+    assert.match(content, /data-temp-tools-day-ticket-debug="1"/)
+    assert.match(content, /refreshToolsDayDebugPanel/)
 
     const logic = readFileSync(resolve(root, 'src/utils/panelTools.js'), 'utf8')
     assert.doesNotMatch(logic, /chrome\.storage|show_tool_float|user_metadata|TOOL_FLOAT_SESSION_KEY/)

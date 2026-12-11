@@ -368,5 +368,59 @@
   },
   "changeSetMessageChannelError": {
     "message": "補助が一時的に応答しません。もう一度お試しください。"
+  },
+  "toolsDayTicketDebugTempBadge": {
+    "message": "一時 DEBUG"
+  },
+  "toolsDayTicketDebugTitle": {
+    "message": "ツール当日チケット診断"
+  },
+  "toolsDayTicketDebugAriaLabel": {
+    "message": "ツール当日チケットの一時デバッグ情報"
+  },
+  "toolsDayTicketDebugRefresh": {
+    "message": "更新"
+  },
+  "toolsDayTicketDebugValidLabel": {
+    "message": "当日チケット有効"
+  },
+  "toolsDayTicketDebugValidYes": {
+    "message": "有効"
+  },
+  "toolsDayTicketDebugValidNo": {
+    "message": "無効 / 期限切れ"
+  },
+  "toolsDayTicketDebugExpiresLabel": {
+    "message": "期限（ローカル日付境界）"
+  },
+  "toolsDayTicketDebugTicketDateLabel": {
+    "message": "チケットの暦日"
+  },
+  "toolsDayTicketDebugDeviceWarnLabel": {
+    "message": "デバイス警告フラグ"
+  },
+  "toolsDayTicketDebugDeviceWarnOn": {
+    "message": "オン（ツールは継続可）"
+  },
+  "toolsDayTicketDebugDeviceWarnOff": {
+    "message": "オフ"
+  },
+  "toolsDayTicketDebugLastIssueLabel": {
+    "message": "直近の発行"
+  },
+  "toolsDayTicketDebugLastRevokeLabel": {
+    "message": "直近の取消"
+  },
+  "toolsDayTicketDebugLastAssertLabel": {
+    "message": "直近の許可 / 拒否"
+  },
+  "toolsDayTicketDebugEventLogLabel": {
+    "message": "イベントログ（変化時に追記）"
+  },
+  "toolsDayTicketDebugEventLogEmpty": {
+    "message": "イベントなし"
+  },
+  "toolsDayTicketDebugNone": {
+    "message": "—"
   }
 }

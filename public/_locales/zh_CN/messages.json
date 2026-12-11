@@ -368,5 +368,59 @@
   },
   "changeSetMessageChannelError": {
     "message": "助手暂时无响应，请再试一次"
+  },
+  "toolsDayTicketDebugTempBadge": {
+    "message": "临时 DEBUG"
+  },
+  "toolsDayTicketDebugTitle": {
+    "message": "小工具当日票诊断"
+  },
+  "toolsDayTicketDebugAriaLabel": {
+    "message": "小工具当日票临时调试信息"
+  },
+  "toolsDayTicketDebugRefresh": {
+    "message": "刷新"
+  },
+  "toolsDayTicketDebugValidLabel": {
+    "message": "当日票是否有效"
+  },
+  "toolsDayTicketDebugValidYes": {
+    "message": "有效"
+  },
+  "toolsDayTicketDebugValidNo": {
+    "message": "无效 / 已过期"
+  },
+  "toolsDayTicketDebugExpiresLabel": {
+    "message": "过期时刻（本地日界）"
+  },
+  "toolsDayTicketDebugTicketDateLabel": {
+    "message": "票上自然日"
+  },
+  "toolsDayTicketDebugDeviceWarnLabel": {
+    "message": "设备警告旗"
+  },
+  "toolsDayTicketDebugDeviceWarnOn": {
+    "message": "开（不停用）"
+  },
+  "toolsDayTicketDebugDeviceWarnOff": {
+    "message": "关"
+  },
+  "toolsDayTicketDebugLastIssueLabel": {
+    "message": "最近签发"
+  },
+  "toolsDayTicketDebugLastRevokeLabel": {
+    "message": "最近吊销"
+  },
+  "toolsDayTicketDebugLastAssertLabel": {
+    "message": "最近放行 / 拒绝"
+  },
+  "toolsDayTicketDebugEventLogLabel": {
+    "message": "事件日志（状态变化追加）"
+  },
+  "toolsDayTicketDebugEventLogEmpty": {
+    "message": "尚无事件"
+  },
+  "toolsDayTicketDebugNone": {
+    "message": "—"
   }
 }

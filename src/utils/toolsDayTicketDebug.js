@@ -1,6 +1,6 @@
 /**
  * TEMPORARY debug observability for tools day ticket.
- * 临时：侧栏三钮旁诊断区数据源；诊断结束后整文件可删，并拆掉 UI / 打点调用。
+ * 临时：网页右侧浮动三钮旁诊断区数据源（content.js）；诊断结束后整文件可删，并拆掉 UI / 打点调用。
  */
 
 import { localCalendarDate } from './dayUnlockKey.js'

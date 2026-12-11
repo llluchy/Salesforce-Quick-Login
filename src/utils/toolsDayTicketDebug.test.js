@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, existsSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -23,25 +23,26 @@ import {
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
-const DEBUG_KEYS = [
-  'tempBadge',
-  'title',
-  'ariaLabel',
-  'refresh',
-  'validLabel',
-  'validYes',
-  'validNo',
-  'expiresLabel',
-  'ticketDateLabel',
-  'deviceWarnLabel',
-  'deviceWarnOn',
-  'deviceWarnOff',
-  'lastIssueLabel',
-  'lastRevokeLabel',
-  'lastAssertLabel',
-  'eventLogLabel',
-  'eventLogEmpty',
-  'none'
+/** chrome.i18n / CONTENT_I18N flat keys for page float-rail TEMP debug */
+const DEBUG_MSG_KEYS = [
+  'toolsDayTicketDebugTempBadge',
+  'toolsDayTicketDebugTitle',
+  'toolsDayTicketDebugAriaLabel',
+  'toolsDayTicketDebugRefresh',
+  'toolsDayTicketDebugValidLabel',
+  'toolsDayTicketDebugValidYes',
+  'toolsDayTicketDebugValidNo',
+  'toolsDayTicketDebugExpiresLabel',
+  'toolsDayTicketDebugTicketDateLabel',
+  'toolsDayTicketDebugDeviceWarnLabel',
+  'toolsDayTicketDebugDeviceWarnOn',
+  'toolsDayTicketDebugDeviceWarnOff',
+  'toolsDayTicketDebugLastIssueLabel',
+  'toolsDayTicketDebugLastRevokeLabel',
+  'toolsDayTicketDebugLastAssertLabel',
+  'toolsDayTicketDebugEventLogLabel',
+  'toolsDayTicketDebugEventLogEmpty',
+  'toolsDayTicketDebugNone'
 ]
 
 function createMemoryStorage(initial = {}) {
@@ -118,10 +119,7 @@ describe('toolsDayTicketDebug', () => {
     assert.equal(row.lastAssert?.ok, true)
     assert.equal(row.events.length, 4)
     assert.equal(row.events[3].message, 'manual')
-    assert.deepEqual(
-      normalizeToolsDayTicketDebug(null).events,
-      []
-    )
+    assert.deepEqual(normalizeToolsDayTicketDebug(null).events, [])
   })
 
   it('issue / revoke / device warn write debug log via ticket helpers', async () => {
@@ -142,38 +140,50 @@ describe('toolsDayTicketDebug', () => {
     assert.equal(row.lastIssue?.userId, 'user-a')
     assert.equal(row.lastRevoke?.reason, 'unit_revoke')
     assert.equal(row.lastDeviceWarn?.warn, true)
-    assert.equal(await issueToolsDayTicket({ userId: 'user-a', storage }).then((t) => t.date), localCalendarDate())
+    assert.equal(
+      await issueToolsDayTicket({ userId: 'user-a', storage }).then((t) => t.date),
+      localCalendarDate()
+    )
   })
 
-  it('keeps toolsDayTicketDebug i18n keys aligned and wires TEMP UI', () => {
-    const locales = ['zh-CN', 'en', 'ja'].map((name) => ({
+  it('wires TEMP debug on page float rail (not Side Panel) with i18n', () => {
+    assert.equal(existsSync(resolve(root, 'src/components/ToolsDayTicketDebug.vue')), false)
+
+    const app = readFileSync(resolve(root, 'src/App.vue'), 'utf8')
+    assert.doesNotMatch(app, /ToolsDayTicketDebug/)
+    assert.match(app, /PanelTools variant="app"/)
+
+    for (const name of ['zh-CN', 'en', 'ja']) {
+      const messages = JSON.parse(readFileSync(resolve(root, `src/i18n/locales/${name}.json`), 'utf8'))
+      assert.equal(messages.toolsDayTicketDebug, undefined, `${name} vue locale should drop panel debug keys`)
+    }
+
+    const chromeLocales = ['zh_CN', 'en', 'ja'].map((name) => ({
       name,
-      messages: JSON.parse(readFileSync(resolve(root, `src/i18n/locales/${name}.json`), 'utf8'))
+      messages: JSON.parse(readFileSync(resolve(root, `public/_locales/${name}/messages.json`), 'utf8'))
     }))
-    const keys = Object.keys(locales[0].messages.toolsDayTicketDebug).sort()
-    assert.deepEqual(keys, [...DEBUG_KEYS].sort())
-    for (const loc of locales) {
-      assert.deepEqual(
-        Object.keys(loc.messages.toolsDayTicketDebug).sort(),
-        keys,
-        loc.name
-      )
-      for (const key of DEBUG_KEYS) {
-        assert.ok(String(loc.messages.toolsDayTicketDebug[key]).trim().length > 0, `${loc.name}.${key}`)
+    for (const loc of chromeLocales) {
+      for (const key of DEBUG_MSG_KEYS) {
+        assert.ok(loc.messages[key], `${loc.name}.${key}`)
+        assert.ok(String(loc.messages[key].message || '').trim().length > 0, `${loc.name}.${key} message`)
       }
     }
 
-    const vue = readFileSync(resolve(root, 'src/components/ToolsDayTicketDebug.vue'), 'utf8')
-    assert.match(vue, /TEMPORARY/)
-    assert.match(vue, /data-temp-tools-day-ticket-debug/)
-    for (const key of DEBUG_KEYS) {
-      assert.match(vue, new RegExp(`toolsDayTicketDebug\\.${key}`))
+    const content = readFileSync(resolve(root, 'content.js'), 'utf8')
+    assert.match(content, /TEMPORARY/)
+    assert.match(content, /data-temp-tools-day-ticket-debug="1"/)
+    assert.match(content, /TOOLS_DAY_TICKET_DEBUG_KEY/)
+    assert.match(content, /refreshToolsDayDebugPanel/)
+    assert.match(content, /onToolsDayDebugStorageChanged/)
+    assert.match(content, /\.rail-wrap/)
+    for (const key of DEBUG_MSG_KEYS) {
+      assert.match(content, new RegExp(key))
     }
-    const template = vue.slice(vue.indexOf('<template>'), vue.indexOf('</template>'))
-    assert.doesNotMatch(template, /[\u3400-\u9fff]/)
-
-    const app = readFileSync(resolve(root, 'src/App.vue'), 'utf8')
-    assert.match(app, /ToolsDayTicketDebug/)
-    assert.match(app, /PanelTools variant="app"/)
+    // 浮栏 DOM 文案走 label()/CONTENT_I18N，模板不硬编码中文
+    const asideMatch = content.match(
+      /<aside\s+[\s\S]*?data-temp-tools-day-ticket-debug="1"[\s\S]*?<\/aside>/
+    )
+    assert.ok(asideMatch, 'debug aside present')
+    assert.doesNotMatch(asideMatch[0], /[\u3400-\u9fff]/)
   })
 })

@@ -368,5 +368,59 @@
   },
   "changeSetMessageChannelError": {
     "message": "Assist is temporarily unresponsive. Please try again."
+  },
+  "toolsDayTicketDebugTempBadge": {
+    "message": "TEMP DEBUG"
+  },
+  "toolsDayTicketDebugTitle": {
+    "message": "Tools day-ticket diagnostics"
+  },
+  "toolsDayTicketDebugAriaLabel": {
+    "message": "Temporary tools day-ticket debug info"
+  },
+  "toolsDayTicketDebugRefresh": {
+    "message": "Refresh"
+  },
+  "toolsDayTicketDebugValidLabel": {
+    "message": "Ticket valid today"
+  },
+  "toolsDayTicketDebugValidYes": {
+    "message": "Valid"
+  },
+  "toolsDayTicketDebugValidNo": {
+    "message": "Invalid / expired"
+  },
+  "toolsDayTicketDebugExpiresLabel": {
+    "message": "Expires (local midnight)"
+  },
+  "toolsDayTicketDebugTicketDateLabel": {
+    "message": "Ticket calendar day"
+  },
+  "toolsDayTicketDebugDeviceWarnLabel": {
+    "message": "Device warn flag"
+  },
+  "toolsDayTicketDebugDeviceWarnOn": {
+    "message": "On (tools still allowed)"
+  },
+  "toolsDayTicketDebugDeviceWarnOff": {
+    "message": "Off"
+  },
+  "toolsDayTicketDebugLastIssueLabel": {
+    "message": "Last issue"
+  },
+  "toolsDayTicketDebugLastRevokeLabel": {
+    "message": "Last revoke"
+  },
+  "toolsDayTicketDebugLastAssertLabel": {
+    "message": "Last allow / deny"
+  },
+  "toolsDayTicketDebugEventLogLabel": {
+    "message": "Event log (appends on changes)"
+  },
+  "toolsDayTicketDebugEventLogEmpty": {
+    "message": "No events yet"
+  },
+  "toolsDayTicketDebugNone": {
+    "message": "—"
   }
 }

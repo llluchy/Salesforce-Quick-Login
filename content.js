@@ -600,7 +600,26 @@ function cropImage(dataUrl, x, y, width, height) {
       objectSearchRecordId: '记录 Id',
       objectSearchClose: '关闭',
       objectSearchDescribeLoading: '加载详情中…',
-      objectSearchExpandFailed: '打开对象详情失败：$1'
+      objectSearchExpandFailed: '打开对象详情失败：$1',
+      // TEMP: tools day ticket debug（网页浮栏三钮旁）
+      toolsDayTicketDebugTempBadge: '临时 DEBUG',
+      toolsDayTicketDebugTitle: '小工具当日票诊断',
+      toolsDayTicketDebugAriaLabel: '小工具当日票临时调试信息',
+      toolsDayTicketDebugRefresh: '刷新',
+      toolsDayTicketDebugValidLabel: '当日票是否有效',
+      toolsDayTicketDebugValidYes: '有效',
+      toolsDayTicketDebugValidNo: '无效 / 已过期',
+      toolsDayTicketDebugExpiresLabel: '过期时刻（本地日界）',
+      toolsDayTicketDebugTicketDateLabel: '票上自然日',
+      toolsDayTicketDebugDeviceWarnLabel: '设备警告旗',
+      toolsDayTicketDebugDeviceWarnOn: '开（不停用）',
+      toolsDayTicketDebugDeviceWarnOff: '关',
+      toolsDayTicketDebugLastIssueLabel: '最近签发',
+      toolsDayTicketDebugLastRevokeLabel: '最近吊销',
+      toolsDayTicketDebugLastAssertLabel: '最近放行 / 拒绝',
+      toolsDayTicketDebugEventLogLabel: '事件日志（状态变化追加）',
+      toolsDayTicketDebugEventLogEmpty: '尚无事件',
+      toolsDayTicketDebugNone: '—'
     },
     en: {
       toolFloatApex: 'Apex Log',
@@ -628,7 +647,26 @@ function cropImage(dataUrl, x, y, width, height) {
       objectSearchRecordId: 'Record Id',
       objectSearchClose: 'Close',
       objectSearchDescribeLoading: 'Loading details…',
-      objectSearchExpandFailed: 'Failed to open Object Detail: $1'
+      objectSearchExpandFailed: 'Failed to open Object Detail: $1',
+      // TEMP: tools day ticket debug（page float rail）
+      toolsDayTicketDebugTempBadge: 'TEMP DEBUG',
+      toolsDayTicketDebugTitle: 'Tools day-ticket diagnostics',
+      toolsDayTicketDebugAriaLabel: 'Temporary tools day-ticket debug info',
+      toolsDayTicketDebugRefresh: 'Refresh',
+      toolsDayTicketDebugValidLabel: 'Ticket valid today',
+      toolsDayTicketDebugValidYes: 'Valid',
+      toolsDayTicketDebugValidNo: 'Invalid / expired',
+      toolsDayTicketDebugExpiresLabel: 'Expires (local midnight)',
+      toolsDayTicketDebugTicketDateLabel: 'Ticket calendar day',
+      toolsDayTicketDebugDeviceWarnLabel: 'Device warn flag',
+      toolsDayTicketDebugDeviceWarnOn: 'On (tools still allowed)',
+      toolsDayTicketDebugDeviceWarnOff: 'Off',
+      toolsDayTicketDebugLastIssueLabel: 'Last issue',
+      toolsDayTicketDebugLastRevokeLabel: 'Last revoke',
+      toolsDayTicketDebugLastAssertLabel: 'Last allow / deny',
+      toolsDayTicketDebugEventLogLabel: 'Event log (appends on changes)',
+      toolsDayTicketDebugEventLogEmpty: 'No events yet',
+      toolsDayTicketDebugNone: '—'
     },
     ja: {
       toolFloatApex: 'Apex Log',
@@ -656,7 +694,26 @@ function cropImage(dataUrl, x, y, width, height) {
       objectSearchRecordId: 'レコード Id',
       objectSearchClose: '閉じる',
       objectSearchDescribeLoading: '詳細を読み込み中…',
-      objectSearchExpandFailed: 'オブジェクト詳細を開けませんでした：$1'
+      objectSearchExpandFailed: 'オブジェクト詳細を開けませんでした：$1',
+      // TEMP: tools day ticket debug（ページ右側フローティング）
+      toolsDayTicketDebugTempBadge: '一時 DEBUG',
+      toolsDayTicketDebugTitle: 'ツール当日チケット診断',
+      toolsDayTicketDebugAriaLabel: 'ツール当日チケットの一時デバッグ情報',
+      toolsDayTicketDebugRefresh: '更新',
+      toolsDayTicketDebugValidLabel: '当日チケット有効',
+      toolsDayTicketDebugValidYes: '有効',
+      toolsDayTicketDebugValidNo: '無効 / 期限切れ',
+      toolsDayTicketDebugExpiresLabel: '期限（ローカル日付境界）',
+      toolsDayTicketDebugTicketDateLabel: 'チケットの暦日',
+      toolsDayTicketDebugDeviceWarnLabel: 'デバイス警告フラグ',
+      toolsDayTicketDebugDeviceWarnOn: 'オン（ツールは継続可）',
+      toolsDayTicketDebugDeviceWarnOff: 'オフ',
+      toolsDayTicketDebugLastIssueLabel: '直近の発行',
+      toolsDayTicketDebugLastRevokeLabel: '直近の取消',
+      toolsDayTicketDebugLastAssertLabel: '直近の許可 / 拒否',
+      toolsDayTicketDebugEventLogLabel: 'イベントログ（変化時に追記）',
+      toolsDayTicketDebugEventLogEmpty: 'イベントなし',
+      toolsDayTicketDebugNone: '—'
     }
   };
 
@@ -669,6 +726,215 @@ function cropImage(dataUrl, x, y, width, height) {
   let railEpoch = 0;
   /** @type {null | { host: HTMLElement, shadow: ShadowRoot, pageHostname: string, apiHostname: string, sobjects: Array, matches: Array, selected: any, recordId: string, describeCache: Map, searchGen: number, _rerunSearch: null | Function }} */
   let modalState = null;
+
+  // TEMPORARY: tools day ticket debug — 与 src/utils/toolsDayTicket*.js 同键；日后拆除时删本段与浮栏 DOM
+  const TOOLS_DAY_TICKET_KEY = '__sf_tools_day_ticket';
+  const TOOLS_DEVICE_WARN_KEY = '__sf_tools_device_warn';
+  const TOOLS_DAY_TICKET_DEBUG_KEY = '__sf_tools_day_ticket_debug';
+  let toolsDayDebugRefreshing = false;
+  let toolsDayDebugListenerBound = false;
+
+  function localCalendarDateYmd(d = new Date()) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function toolsDayTicketExpiryMs(dateYmd) {
+    if (typeof dateYmd !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateYmd)) {
+      const d = new Date();
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0).getTime();
+    }
+    const [y, m, day] = dateYmd.split('-').map((n) => Number(n));
+    return new Date(y, m - 1, day + 1, 0, 0, 0, 0).getTime();
+  }
+
+  function isToolsDayTicketValidLocal(ticket) {
+    const today = localCalendarDateYmd();
+    if (!ticket || typeof ticket !== 'object') return false;
+    if (typeof ticket.date !== 'string' || ticket.date !== today) return false;
+    if (typeof ticket.userId !== 'string' || !ticket.userId) return false;
+    return true;
+  }
+
+  function formatDebugTime(at) {
+    if (typeof at !== 'number') return '';
+    try {
+      return new Date(at).toLocaleTimeString(effectiveLocale || undefined, {
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+    } catch {
+      return String(at);
+    }
+  }
+
+  function formatDebugStamp(row) {
+    const none = label('toolsDayTicketDebugNone', '—');
+    if (!row || typeof row.at !== 'number') return none;
+    const when = formatDebugTime(row.at);
+    const reason = row.reason || (row.ok === true ? 'allow' : row.ok === false ? 'deny' : '');
+    const via = row.via ? ` via=${row.via}` : '';
+    return reason ? `${when} · ${reason}${via}` : when;
+  }
+
+  function normalizeToolsDayDebug(row) {
+    const empty = { events: [], lastIssue: null, lastRevoke: null, lastAssert: null, lastDeviceWarn: null };
+    if (!row || typeof row !== 'object') return empty;
+    const events = Array.isArray(row.events)
+      ? row.events.filter((e) => e && typeof e === 'object' && typeof e.at === 'number' && typeof e.message === 'string')
+      : [];
+    return {
+      events,
+      lastIssue: row.lastIssue && typeof row.lastIssue === 'object' ? row.lastIssue : null,
+      lastRevoke: row.lastRevoke && typeof row.lastRevoke === 'object' ? row.lastRevoke : null,
+      lastAssert: row.lastAssert && typeof row.lastAssert === 'object' ? row.lastAssert : null,
+      lastDeviceWarn: row.lastDeviceWarn && typeof row.lastDeviceWarn === 'object' ? row.lastDeviceWarn : null
+    };
+  }
+
+  function applyToolsDayDebugLocale() {
+    if (!railShadow) return;
+    const panel = railShadow.querySelector('[data-temp-tools-day-ticket-debug="1"]');
+    if (!panel) return;
+    panel.setAttribute('aria-label', label('toolsDayTicketDebugAriaLabel', 'Temporary tools day-ticket debug info'));
+    const setText = (sel, key, fb) => {
+      const el = panel.querySelector(sel);
+      if (el) el.textContent = label(key, fb);
+    };
+    setText('[data-dbg="badge"]', 'toolsDayTicketDebugTempBadge', 'TEMP DEBUG');
+    setText('[data-dbg="title"]', 'toolsDayTicketDebugTitle', 'Tools day-ticket diagnostics');
+    setText('[data-dbg="refresh"]', 'toolsDayTicketDebugRefresh', 'Refresh');
+    setText('[data-dbg="valid-label"]', 'toolsDayTicketDebugValidLabel', 'Ticket valid today');
+    setText('[data-dbg="expires-label"]', 'toolsDayTicketDebugExpiresLabel', 'Expires (local midnight)');
+    setText('[data-dbg="ticket-date-label"]', 'toolsDayTicketDebugTicketDateLabel', 'Ticket calendar day');
+    setText('[data-dbg="device-warn-label"]', 'toolsDayTicketDebugDeviceWarnLabel', 'Device warn flag');
+    setText('[data-dbg="last-issue-label"]', 'toolsDayTicketDebugLastIssueLabel', 'Last issue');
+    setText('[data-dbg="last-revoke-label"]', 'toolsDayTicketDebugLastRevokeLabel', 'Last revoke');
+    setText('[data-dbg="last-assert-label"]', 'toolsDayTicketDebugLastAssertLabel', 'Last allow / deny');
+    setText('[data-dbg="log-label"]', 'toolsDayTicketDebugEventLogLabel', 'Event log (appends on changes)');
+  }
+
+  async function refreshToolsDayDebugPanel() {
+    if (!railShadow || toolsDayDebugRefreshing) return;
+    const panel = railShadow.querySelector('[data-temp-tools-day-ticket-debug="1"]');
+    if (!panel) return;
+    toolsDayDebugRefreshing = true;
+    const refreshBtn = panel.querySelector('[data-dbg="refresh"]');
+    if (refreshBtn) refreshBtn.disabled = true;
+    try {
+      const data = await chrome.storage.local.get([
+        TOOLS_DAY_TICKET_KEY,
+        TOOLS_DEVICE_WARN_KEY,
+        TOOLS_DAY_TICKET_DEBUG_KEY
+      ]);
+      const ticket = data?.[TOOLS_DAY_TICKET_KEY] && typeof data[TOOLS_DAY_TICKET_KEY] === 'object'
+        ? data[TOOLS_DAY_TICKET_KEY]
+        : null;
+      const valid = isToolsDayTicketValidLocal(ticket);
+      const deviceWarn = data?.[TOOLS_DEVICE_WARN_KEY] === true;
+      const debug = normalizeToolsDayDebug(data?.[TOOLS_DAY_TICKET_DEBUG_KEY]);
+      const none = label('toolsDayTicketDebugNone', '—');
+
+      const validEl = panel.querySelector('[data-dbg="valid"]');
+      if (validEl) {
+        validEl.textContent = valid
+          ? label('toolsDayTicketDebugValidYes', 'Valid')
+          : label('toolsDayTicketDebugValidNo', 'Invalid / expired');
+        validEl.className = valid ? 'ok' : 'bad';
+      }
+      const expiresEl = panel.querySelector('[data-dbg="expires"]');
+      if (expiresEl) {
+        const date = (ticket && typeof ticket.date === 'string' && ticket.date) || localCalendarDateYmd();
+        const ms = toolsDayTicketExpiryMs(date);
+        try {
+          expiresEl.textContent = new Date(ms).toLocaleString(effectiveLocale || undefined);
+        } catch {
+          expiresEl.textContent = new Date(ms).toISOString();
+        }
+      }
+      const ticketDateEl = panel.querySelector('[data-dbg="ticket-date"]');
+      if (ticketDateEl) {
+        ticketDateEl.textContent = ticket && typeof ticket.date === 'string' && ticket.date ? ticket.date : none;
+      }
+      const warnEl = panel.querySelector('[data-dbg="device-warn"]');
+      if (warnEl) {
+        warnEl.textContent = deviceWarn
+          ? label('toolsDayTicketDebugDeviceWarnOn', 'On (tools still allowed)')
+          : label('toolsDayTicketDebugDeviceWarnOff', 'Off');
+        warnEl.className = deviceWarn ? 'warn' : '';
+      }
+      const setStamp = (sel, row) => {
+        const el = panel.querySelector(sel);
+        if (el) el.textContent = formatDebugStamp(row);
+      };
+      setStamp('[data-dbg="last-issue"]', debug.lastIssue);
+      setStamp('[data-dbg="last-revoke"]', debug.lastRevoke);
+      setStamp('[data-dbg="last-assert"]', debug.lastAssert);
+
+      const logEl = panel.querySelector('[data-dbg="log"]');
+      if (logEl) {
+        logEl.textContent = '';
+        if (!debug.events.length) {
+          const empty = document.createElement('p');
+          empty.className = 'tools-day-debug-empty';
+          empty.textContent = label('toolsDayTicketDebugEventLogEmpty', 'No events yet');
+          logEl.appendChild(empty);
+        } else {
+          debug.events.forEach((ev) => {
+            const line = document.createElement('div');
+            line.className = 'tools-day-debug-line';
+            if (ev.type) line.setAttribute('data-type', ev.type);
+            const time = document.createElement('span');
+            time.className = 'tools-day-debug-time';
+            time.textContent = formatDebugTime(ev.at);
+            const msg = document.createElement('span');
+            msg.className = 'tools-day-debug-msg';
+            msg.textContent = ev.message;
+            line.appendChild(time);
+            line.appendChild(msg);
+            if (ev.detail) {
+              const detail = document.createElement('span');
+              detail.className = 'tools-day-debug-detail';
+              detail.textContent = ev.detail;
+              line.appendChild(detail);
+            }
+            logEl.appendChild(line);
+          });
+          logEl.scrollTop = logEl.scrollHeight;
+        }
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      toolsDayDebugRefreshing = false;
+      if (refreshBtn) refreshBtn.disabled = false;
+    }
+  }
+
+  function onToolsDayDebugStorageChanged(changes, area) {
+    if (area !== 'local') return;
+    if (
+      changes?.[TOOLS_DAY_TICKET_KEY] ||
+      changes?.[TOOLS_DEVICE_WARN_KEY] ||
+      changes?.[TOOLS_DAY_TICKET_DEBUG_KEY]
+    ) {
+      void refreshToolsDayDebugPanel();
+    }
+  }
+
+  function bindToolsDayDebugStorageListener() {
+    if (toolsDayDebugListenerBound) return;
+    try {
+      chrome?.storage?.onChanged?.addListener?.(onToolsDayDebugStorageChanged);
+      toolsDayDebugListenerBound = true;
+    } catch {
+      /* ignore */
+    }
+  }
 
   function mapBrowserLanguage(lang) {
     if (!lang) return DEFAULT_LOCALE;
@@ -751,6 +1017,9 @@ function cropImage(dataUrl, x, y, width, height) {
       const text = btn.querySelector('.text');
       if (text) text.textContent = label(textKey, textFb);
     });
+    // TEMP: tools day ticket debug
+    applyToolsDayDebugLocale();
+    void refreshToolsDayDebugPanel();
   }
 
   function applyModalLocale() {
@@ -1445,6 +1714,7 @@ function cropImage(dataUrl, x, y, width, height) {
     const existing = document.getElementById(HOST_ID);
     if (existing) {
       if (existing.shadowRoot) railShadow = existing.shadowRoot;
+      bindToolsDayDebugStorageListener();
       applyRailLocale();
       return;
     }
@@ -1468,6 +1738,13 @@ function cropImage(dataUrl, x, y, width, height) {
     shadow.innerHTML = `
       <style>
         :host { all: initial; }
+        .rail-wrap {
+          display: flex;
+          flex-direction: row;
+          align-items: stretch;
+          gap: 6px;
+          pointer-events: none;
+        }
         .rail {
           display: flex;
           flex-direction: column;
@@ -1530,19 +1807,176 @@ function cropImage(dataUrl, x, y, width, height) {
           color: ${THEME.object.railText};
         }
         .object:hover { color: #fff; }
+        /* TEMPORARY: tools day ticket debug beside float tabs */
+        .tools-day-debug {
+          pointer-events: auto;
+          width: 268px;
+          max-height: min(420px, 70vh);
+          margin: 0;
+          padding: 8px;
+          border: 1px dashed #c62828;
+          border-radius: 8px;
+          background: #fff8e1;
+          color: #3e2723;
+          font-size: 11px;
+          line-height: 1.35;
+          box-shadow: -2px 2px 12px rgba(0, 0, 0, 0.12);
+          overflow: auto;
+        }
+        .tools-day-debug-head {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          margin-bottom: 6px;
+        }
+        .tools-day-debug-badge {
+          flex: 0 0 auto;
+          padding: 1px 5px;
+          border-radius: 3px;
+          background: #c62828;
+          color: #fff;
+          font-size: 10px;
+          font-weight: 700;
+          letter-spacing: 0.02em;
+        }
+        .tools-day-debug-title {
+          flex: 1 1 auto;
+          font-weight: 600;
+          color: #bf360c;
+        }
+        .tools-day-debug-refresh {
+          flex: 0 0 auto;
+          padding: 2px 8px;
+          border: 1px solid #ef6c00;
+          border-radius: 4px;
+          background: #fff3e0;
+          color: #e65100;
+          font-size: 10px;
+          cursor: pointer;
+        }
+        .tools-day-debug-refresh:disabled {
+          opacity: 0.6;
+          cursor: not-allowed;
+        }
+        .tools-day-debug-meta {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 4px 8px;
+          margin: 0 0 6px;
+        }
+        .tools-day-debug-meta > div { min-width: 0; }
+        .tools-day-debug-span { grid-column: 1 / -1; }
+        .tools-day-debug-meta dt {
+          margin: 0;
+          color: #795548;
+          font-size: 10px;
+        }
+        .tools-day-debug-meta dd {
+          margin: 0;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+          word-break: break-all;
+        }
+        .tools-day-debug-meta dd.ok { color: #2e7d32; font-weight: 600; }
+        .tools-day-debug-meta dd.bad { color: #c62828; font-weight: 600; }
+        .tools-day-debug-meta dd.warn { color: #ef6c00; font-weight: 600; }
+        .tools-day-debug-log-label {
+          margin: 0 0 4px;
+          color: #795548;
+          font-size: 10px;
+        }
+        .tools-day-debug-log {
+          max-height: 120px;
+          overflow: auto;
+          padding: 4px 6px;
+          border-radius: 4px;
+          background: #212121;
+          color: #e0e0e0;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+          font-size: 10px;
+        }
+        .tools-day-debug-empty { margin: 0; color: #9e9e9e; }
+        .tools-day-debug-line {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 4px;
+          padding: 1px 0;
+        }
+        .tools-day-debug-time { color: #90caf9; }
+        .tools-day-debug-msg { color: #fff59d; }
+        .tools-day-debug-detail { color: #b0bec5; }
+        .tools-day-debug-line[data-type='deny'] .tools-day-debug-msg,
+        .tools-day-debug-line[data-type='revoke'] .tools-day-debug-msg { color: #ef9a9a; }
+        .tools-day-debug-line[data-type='allow'] .tools-day-debug-msg,
+        .tools-day-debug-line[data-type='issue'] .tools-day-debug-msg { color: #a5d6a7; }
+        .tools-day-debug-line[data-type='device_warn'] .tools-day-debug-msg { color: #ffcc80; }
       </style>
-      <div class="rail" part="rail">
-        <button type="button" class="tab apex" data-tool="apex-log" title="">
-          <span class="text"></span>
-        </button>
-        <button type="button" class="tab soql" data-tool="soql" title="">
-          <span class="text"></span>
-        </button>
-        <button type="button" class="tab object" data-tool="object-search" title="">
-          <span class="text"></span>
-        </button>
+      <div class="rail-wrap">
+        <!-- TEMPORARY: tools day ticket debug beside page float three tabs -->
+        <aside
+          class="tools-day-debug"
+          data-temp-tools-day-ticket-debug="1"
+          aria-label=""
+        >
+          <header class="tools-day-debug-head">
+            <span class="tools-day-debug-badge" data-dbg="badge"></span>
+            <span class="tools-day-debug-title" data-dbg="title"></span>
+            <button type="button" class="tools-day-debug-refresh" data-dbg="refresh"></button>
+          </header>
+          <dl class="tools-day-debug-meta">
+            <div>
+              <dt data-dbg="valid-label"></dt>
+              <dd data-dbg="valid"></dd>
+            </div>
+            <div>
+              <dt data-dbg="expires-label"></dt>
+              <dd data-dbg="expires"></dd>
+            </div>
+            <div>
+              <dt data-dbg="ticket-date-label"></dt>
+              <dd data-dbg="ticket-date"></dd>
+            </div>
+            <div>
+              <dt data-dbg="device-warn-label"></dt>
+              <dd data-dbg="device-warn"></dd>
+            </div>
+            <div class="tools-day-debug-span">
+              <dt data-dbg="last-issue-label"></dt>
+              <dd data-dbg="last-issue"></dd>
+            </div>
+            <div class="tools-day-debug-span">
+              <dt data-dbg="last-revoke-label"></dt>
+              <dd data-dbg="last-revoke"></dd>
+            </div>
+            <div class="tools-day-debug-span">
+              <dt data-dbg="last-assert-label"></dt>
+              <dd data-dbg="last-assert"></dd>
+            </div>
+          </dl>
+          <p class="tools-day-debug-log-label" data-dbg="log-label"></p>
+          <div class="tools-day-debug-log" data-dbg="log" role="log" aria-live="polite"></div>
+        </aside>
+        <div class="rail" part="rail">
+          <button type="button" class="tab apex" data-tool="apex-log" title="">
+            <span class="text"></span>
+          </button>
+          <button type="button" class="tab soql" data-tool="soql" title="">
+            <span class="text"></span>
+          </button>
+          <button type="button" class="tab object" data-tool="object-search" title="">
+            <span class="text"></span>
+          </button>
+        </div>
       </div>
     `;
+    bindToolsDayDebugStorageListener();
+    const refreshBtn = shadow.querySelector('[data-dbg="refresh"]');
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        void refreshToolsDayDebugPanel();
+      });
+    }
     applyRailLocale();
 
     const rail = shadow.querySelector('.rail');

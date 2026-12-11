@@ -483,26 +483,6 @@
     "blocked": "暂时不可用，请稍后重试",
     "deviceWarn": "检测到账号曾在其他设备或网络登录。主界面需重新登录；小工具今日仍可用。"
   },
-  "toolsDayTicketDebug": {
-    "tempBadge": "临时 DEBUG",
-    "title": "小工具当日票诊断",
-    "ariaLabel": "小工具当日票临时调试信息",
-    "refresh": "刷新",
-    "validLabel": "当日票是否有效",
-    "validYes": "有效",
-    "validNo": "无效 / 已过期",
-    "expiresLabel": "过期时刻（本地日界）",
-    "ticketDateLabel": "票上自然日",
-    "deviceWarnLabel": "设备警告旗",
-    "deviceWarnOn": "开（不停用）",
-    "deviceWarnOff": "关",
-    "lastIssueLabel": "最近签发",
-    "lastRevokeLabel": "最近吊销",
-    "lastAssertLabel": "最近放行 / 拒绝",
-    "eventLogLabel": "事件日志（状态变化追加）",
-    "eventLogEmpty": "尚无事件",
-    "none": "—"
-  },
   "toolWindow": {
     "preview": "预览",
     "unknownTitle": "未知工具",

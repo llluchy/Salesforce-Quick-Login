@@ -40,9 +40,8 @@
           @account="accountDialogVisible = true"
         />
 
-        <!-- 页面栏关掉后，面板里仍可打开日志/查询/对象；TEMP debug 紧挨三钮便于诊断日票 -->
+        <!-- 页面栏关掉后，面板里仍可打开日志/查询/对象；日票 TEMP debug 挂网页右侧浮栏三钮旁（content.js） -->
         <PanelTools variant="app" />
-        <ToolsDayTicketDebug />
 
         <div class="env-search">
           <label class="env-search-field">
@@ -255,7 +254,6 @@ import { decryptFailedMessage } from './utils/decryptToast.js'
 import syncLog from './utils/syncLogger'
 import Toolbar from './components/Toolbar.vue'
 import PanelTools from './components/PanelTools.vue'
-import ToolsDayTicketDebug from './components/ToolsDayTicketDebug.vue'
 import GroupSection from './components/GroupSection.vue'
 import EditModal from './components/EditModal.vue'
 import GroupModal from './components/GroupModal.vue'
