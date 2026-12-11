@@ -5,9 +5,16 @@
  * 有效：本地自然日 + 同 userId；跨日自动失效。
  * 吊销：主窗口强制云检确认未付费/退款，或用户主动退出。
  * 设备/IP 不符：不吊销；仅打警告旗，小工具可继续用。
+ *
+ * TEMP: tools day ticket debug — issue/revoke/deviceWarn 会写滚动日志，便于侧栏诊断；拆除时去掉 debug import 与调用。
  */
 
 import { localCalendarDate } from './dayUnlockKey.js'
+import {
+  logToolsDayTicketIssued,
+  logToolsDayTicketRevoked,
+  logToolsDeviceWarnChange
+} from './toolsDayTicketDebug.js'
 
 /** chrome.storage.local：{ date, userId, issuedAt } */
 export const TOOLS_DAY_TICKET_KEY = '__sf_tools_day_ticket'
@@ -53,7 +60,13 @@ export async function readToolsDayTicket(storage) {
 }
 
 /**
- * @param {{ userId: string, storage?: { local?: { set: Function } }, now?: number, today?: string }} opts
+ * @param {{
+ *   userId: string,
+ *   storage?: { local?: { set: Function } },
+ *   now?: number,
+ *   today?: string,
+ *   reason?: string
+ * }} opts
  */
 export async function issueToolsDayTicket(opts = {}) {
   const userId = opts.userId ? String(opts.userId) : ''
@@ -67,6 +80,17 @@ export async function issueToolsDayTicket(opts = {}) {
   }
   try {
     await local.set({ [TOOLS_DAY_TICKET_KEY]: ticket })
+    // TEMP: tools day ticket debug
+    try {
+      await logToolsDayTicketIssued({
+        userId,
+        reason: opts.reason || 'issue',
+        storage: opts.storage,
+        now: ticket.issuedAt
+      })
+    } catch {
+      /* debug must not block */
+    }
     return ticket
   } catch {
     return null
@@ -75,12 +99,19 @@ export async function issueToolsDayTicket(opts = {}) {
 
 /**
  * @param {{ local?: { remove: Function } } | null} [storage]
+ * @param {string} [reason]
  */
-export async function revokeToolsDayTicket(storage) {
+export async function revokeToolsDayTicket(storage, reason = 'revoke') {
   const local = storageLocal(storage)
   if (!local?.remove) return
   try {
     await local.remove([TOOLS_DAY_TICKET_KEY, TOOLS_DEVICE_WARN_KEY])
+    // TEMP: tools day ticket debug
+    try {
+      await logToolsDayTicketRevoked({ reason, storage })
+    } catch {
+      /* debug must not block */
+    }
   } catch {
     /* ignore */
   }
@@ -114,6 +145,12 @@ export async function setToolsDeviceWarn(warn, storage) {
       }
     } else if (local.remove) {
       await local.remove(TOOLS_DEVICE_WARN_KEY)
+    }
+    // TEMP: tools day ticket debug
+    try {
+      await logToolsDeviceWarnChange({ warn: warn === true, storage })
+    } catch {
+      /* debug must not block */
     }
   } catch {
     /* ignore */
@@ -169,7 +206,11 @@ export async function syncToolsDayTicketFromMainGate(opts = {}) {
   if (snapshot.access?.allow === true) {
     const id = userId || (await readToolsDayTicket(opts.storage))?.userId
     if (id) {
-      await issueToolsDayTicket({ userId: id, storage: opts.storage })
+      await issueToolsDayTicket({
+        userId: id,
+        storage: opts.storage,
+        reason: opts.force === true ? 'main_force_allow' : 'main_gate_allow'
+      })
       return 'issued'
     }
     return 'noop'
@@ -182,7 +223,12 @@ export async function syncToolsDayTicketFromMainGate(opts = {}) {
     snapshot.switchEnabled === true &&
     snapshot.isPaid !== true
   ) {
-    await revokeToolsDayTicket(opts.storage)
+    await revokeToolsDayTicket(
+      opts.storage,
+      snapshot.access?.reason === 'payment_required'
+        ? 'main_force_unpaid'
+        : `main_force_revoke:${snapshot.access?.reason || 'unpaid'}`
+    )
     return 'revoked'
   }
 

@@ -483,6 +483,26 @@
     "blocked": "Unavailable. Please try again later",
     "deviceWarn": "This account signed in from another device or network. Sign in again for the main panel; tools remain available today."
   },
+  "toolsDayTicketDebug": {
+    "tempBadge": "TEMP DEBUG",
+    "title": "Tools day-ticket diagnostics",
+    "ariaLabel": "Temporary tools day-ticket debug info",
+    "refresh": "Refresh",
+    "validLabel": "Ticket valid today",
+    "validYes": "Valid",
+    "validNo": "Invalid / expired",
+    "expiresLabel": "Expires (local midnight)",
+    "ticketDateLabel": "Ticket calendar day",
+    "deviceWarnLabel": "Device warn flag",
+    "deviceWarnOn": "On (tools still allowed)",
+    "deviceWarnOff": "Off",
+    "lastIssueLabel": "Last issue",
+    "lastRevokeLabel": "Last revoke",
+    "lastAssertLabel": "Last allow / deny",
+    "eventLogLabel": "Event log (appends on changes)",
+    "eventLogEmpty": "No events yet",
+    "none": "—"
+  },
   "toolWindow": {
     "preview": "Preview",
     "unknownTitle": "Unknown tool",

@@ -483,6 +483,26 @@
     "blocked": "一時的に利用できません。しばらくしてから再試行してください",
     "deviceWarn": "このアカウントは別のデバイスまたはネットワークからログインされました。メイン画面は再ログインが必要ですが、ツールは本日中引き続き利用できます。"
   },
+  "toolsDayTicketDebug": {
+    "tempBadge": "一時 DEBUG",
+    "title": "ツール当日チケット診断",
+    "ariaLabel": "ツール当日チケットの一時デバッグ情報",
+    "refresh": "更新",
+    "validLabel": "当日チケット有効",
+    "validYes": "有効",
+    "validNo": "無効 / 期限切れ",
+    "expiresLabel": "期限（ローカル日付境界）",
+    "ticketDateLabel": "チケットの暦日",
+    "deviceWarnLabel": "デバイス警告フラグ",
+    "deviceWarnOn": "オン（ツールは継続可）",
+    "deviceWarnOff": "オフ",
+    "lastIssueLabel": "直近の発行",
+    "lastRevokeLabel": "直近の取消",
+    "lastAssertLabel": "直近の許可 / 拒否",
+    "eventLogLabel": "イベントログ（変化時に追記）",
+    "eventLogEmpty": "イベントなし",
+    "none": "—"
+  },
   "toolWindow": {
     "preview": "プレビュー",
     "unknownTitle": "不明なツール",

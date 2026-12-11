@@ -40,6 +40,10 @@
           @account="accountDialogVisible = true"
         />
 
+        <!-- 页面栏关掉后，面板里仍可打开日志/查询/对象；TEMP debug 紧挨三钮便于诊断日票 -->
+        <PanelTools variant="app" />
+        <ToolsDayTicketDebug />
+
         <div class="env-search">
           <label class="env-search-field">
             <svg class="env-search-icon" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -250,6 +254,8 @@ import { buildEnvListView, normalizeEnvSearchQuery } from './utils/envListSearch
 import { decryptFailedMessage } from './utils/decryptToast.js'
 import syncLog from './utils/syncLogger'
 import Toolbar from './components/Toolbar.vue'
+import PanelTools from './components/PanelTools.vue'
+import ToolsDayTicketDebug from './components/ToolsDayTicketDebug.vue'
 import GroupSection from './components/GroupSection.vue'
 import EditModal from './components/EditModal.vue'
 import GroupModal from './components/GroupModal.vue'

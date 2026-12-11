@@ -983,7 +983,7 @@ async function signOut() {
     // 主动退出：吊销小工具当日票（设备不符路径不走这里，票可保留）
     try {
       const { revokeToolsDayTicket } = await import('../utils/toolsDayTicket.js')
-      await revokeToolsDayTicket()
+      await revokeToolsDayTicket(undefined, 'sign_out')
     } catch { /* ignore */ }
     // 先丢掉后台手里的登录副本和浮动栏会话覆盖，再结束 Supabase session。
     // 这样退出后的读取不会把云端 show_tool_float 抄进 session。
