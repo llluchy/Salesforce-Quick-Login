@@ -2,6 +2,8 @@
 
 本页只写运维步骤与环境变量。**不要把任何密钥提交进 git。**
 
+新版先应用运营迁移，详见 [管理台说明](admin-console.md)。结账前验证 Stripe 价格为一次性人民币 500 分。签名验证后由 `sfql_payment_event` 在同一事务记录和应用事件。重复事件按事件 ID 去重，退款按原支付意图匹配。测试事件只写历史，不改变正式权益。测试账号通过管理员模拟验证解锁界面。历史测试账单不迁移为正式权益。收款记录从新版部署后开始积累，不要将多个退款事件金额重复加总。
+
 关联代码：`supabase/functions/create-checkout`、`supabase/functions/stripe-webhook`、`supabase/migrations/user_billing.sql`、`supabase/migrations/revoke_payment_from_stripe.sql`。
 
 ## 环境变量（Edge Functions）
@@ -53,7 +55,7 @@
 3. 确认 RLS：authenticated 只能 `SELECT` 自己的 `user_billing`；不能自行改 `is_paid`；不能调用 revoke/claim RPC。
 4. 部署 `create-checkout` 与 `stripe-webhook`（含 `config.toml` 的 JWT 设置），并设置上表 Secrets。
 5. 配置 Stripe Webhook 指向 webhook 函数 URL（含退款事件）。
-6. 用测试账号点「去支付」→ 完成 Checkout → 回扩展点「我已付款」刷新，确认 `is_paid=true`。  
+6. 在调查模式允许提前付款后，用测试环境 Checkout 确认事件标为「测试」，正式权益保持不变。正式权益的写入及撤销应在隔离环境验证。
    已付费账号再调 `create-checkout` 应返回 `already_paid`（409），不会再开 Session。
 7. **退款测通**：在 Stripe Dashboard 对一笔测试付款点 Refund → Webhook 触发后查 `user_billing.is_paid=false` 且 `refunded_at` 有值；扩展再打开按未付费处理。
 

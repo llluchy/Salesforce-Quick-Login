@@ -183,12 +183,12 @@ describe('assertToolsAllowed timeout', () => {
         }
       },
       fetchImpl: async (url) => {
-        if (String(url).includes('app_config')) {
+        if (String(url).includes('sfql_guest_gate')) {
           return {
             ok: true,
             status: 200,
             async text() {
-              return JSON.stringify([{ key: 'payment_master', value: { enabled: false } }])
+              return JSON.stringify(false)
             }
           }
         }

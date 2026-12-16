@@ -2,34 +2,29 @@
  * 小工具自然日通行证（与主界面严检拆档）。
  *
  * 签发：当日首次付费门放行（已付费或开关 OFF）后写入。
- * 有效：本地自然日 + 同 userId；跨日自动失效。
+ * 有效：本地自然日 + 同 userId；跨日或达到策略截止时间自动失效。
  * 吊销：主窗口强制云检确认未付费/退款，或用户主动退出。
  * 设备/IP 不符：不吊销；仅打警告旗，小工具可继续用。
- *
- * TEMP: tools day ticket debug — issue/revoke/deviceWarn 会写滚动日志，便于页面浮栏诊断；拆除时去掉 debug import 与调用。
  */
 
+import { policyTTL } from './paymentGateApi.js'
 import { localCalendarDate } from './dayUnlockKey.js'
-import {
-  logToolsDayTicketIssued,
-  logToolsDayTicketRevoked,
-  logToolsDeviceWarnChange
-} from './toolsDayTicketDebug.js'
 
 /** chrome.storage.local：{ date, userId, issuedAt } */
-export const TOOLS_DAY_TICKET_KEY = '__sf_tools_day_ticket'
+export const TOOLS_DAY_TICKET_KEY = '__sf_tools_day_ticket_v2'
 
 /** chrome.storage.local：设备/IP 不符后给小工具的警告旗（不停用） */
 export const TOOLS_DEVICE_WARN_KEY = '__sf_tools_device_warn'
 
 /**
- * @param {{ date?: string, userId?: string, issuedAt?: number } | null | undefined} ticket
+ * @param {{ date?: string, userId?: string, issuedAt?: number, expires?: number } | null | undefined} ticket
  * @param {{ userId?: string | null, today?: string }} [opts]
  * @returns {boolean}
  */
 export function isToolsDayTicketValid(ticket, opts = {}) {
   const today = opts.today || localCalendarDate()
   if (!ticket || typeof ticket !== 'object') return false
+  if (ticket.expires && Date.now() >= ticket.expires) return false
   if (typeof ticket.date !== 'string' || ticket.date !== today) return false
   if (typeof ticket.userId !== 'string' || !ticket.userId) return false
   if (opts.userId != null && opts.userId !== '' && String(opts.userId) !== ticket.userId) {
@@ -60,13 +55,7 @@ export async function readToolsDayTicket(storage) {
 }
 
 /**
- * @param {{
- *   userId: string,
- *   storage?: { local?: { set: Function } },
- *   now?: number,
- *   today?: string,
- *   reason?: string
- * }} opts
+ * @param {{ userId: string, storage?: { local?: { set: Function } }, now?: number, today?: string, snapshot?: object }} opts
  */
 export async function issueToolsDayTicket(opts = {}) {
   const userId = opts.userId ? String(opts.userId) : ''
@@ -74,23 +63,13 @@ export async function issueToolsDayTicket(opts = {}) {
   const local = storageLocal(opts.storage)
   if (!local?.set) return null
   const ticket = {
+    ...(opts.snapshot?.policy ? { expires: opts.snapshot.fetchedAt + policyTTL(opts.snapshot.policy) } : {}),
     date: opts.today || localCalendarDate(),
     userId,
     issuedAt: typeof opts.now === 'number' ? opts.now : Date.now()
   }
   try {
     await local.set({ [TOOLS_DAY_TICKET_KEY]: ticket })
-    // TEMP: tools day ticket debug
-    try {
-      await logToolsDayTicketIssued({
-        userId,
-        reason: opts.reason || 'issue',
-        storage: opts.storage,
-        now: ticket.issuedAt
-      })
-    } catch {
-      /* debug must not block */
-    }
     return ticket
   } catch {
     return null
@@ -99,19 +78,12 @@ export async function issueToolsDayTicket(opts = {}) {
 
 /**
  * @param {{ local?: { remove: Function } } | null} [storage]
- * @param {string} [reason]
  */
-export async function revokeToolsDayTicket(storage, reason = 'revoke') {
+export async function revokeToolsDayTicket(storage) {
   const local = storageLocal(storage)
   if (!local?.remove) return
   try {
     await local.remove([TOOLS_DAY_TICKET_KEY, TOOLS_DEVICE_WARN_KEY])
-    // TEMP: tools day ticket debug
-    try {
-      await logToolsDayTicketRevoked({ reason, storage })
-    } catch {
-      /* debug must not block */
-    }
   } catch {
     /* ignore */
   }
@@ -145,12 +117,6 @@ export async function setToolsDeviceWarn(warn, storage) {
       }
     } else if (local.remove) {
       await local.remove(TOOLS_DEVICE_WARN_KEY)
-    }
-    // TEMP: tools day ticket debug
-    try {
-      await logToolsDeviceWarnChange({ warn: warn === true, storage })
-    } catch {
-      /* debug must not block */
     }
   } catch {
     /* ignore */
@@ -206,29 +172,20 @@ export async function syncToolsDayTicketFromMainGate(opts = {}) {
   if (snapshot.access?.allow === true) {
     const id = userId || (await readToolsDayTicket(opts.storage))?.userId
     if (id) {
-      await issueToolsDayTicket({
-        userId: id,
-        storage: opts.storage,
-        reason: opts.force === true ? 'main_force_allow' : 'main_gate_allow'
-      })
+      await issueToolsDayTicket({ snapshot, userId: id, storage: opts.storage })
       return 'issued'
     }
     return 'noop'
   }
 
-  // 仅主窗口强制云检确认未付费/退款时吊销
+  // 新版策略明确拒绝访问时也要吊销旧票
   if (
-    opts.force === true &&
+    (opts.force === true || snapshot.policy) &&
     definitive &&
     snapshot.switchEnabled === true &&
-    snapshot.isPaid !== true
+    (snapshot.isPaid !== true || snapshot.policy?.needsAgreement)
   ) {
-    await revokeToolsDayTicket(
-      opts.storage,
-      snapshot.access?.reason === 'payment_required'
-        ? 'main_force_unpaid'
-        : `main_force_revoke:${snapshot.access?.reason || 'unpaid'}`
-    )
+    await revokeToolsDayTicket(opts.storage)
     return 'revoked'
   }
 

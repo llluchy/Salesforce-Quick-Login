@@ -1,9 +1,9 @@
 // Stripe Webhook：付款完成 → 标记 is_paid；退款 → 取消授权。密钥仅环境变量。
 // 部署时必须 verify_jwt = false（见 supabase/config.toml）；鉴权靠 Stripe 签名。
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 import Stripe from 'https://esm.sh/stripe@14.25.0?target=deno'
 
-type AdminClient = ReturnType<typeof createClient>
+type AdminClient = SupabaseClient
 
 Deno.serve(async (req) => {
   if (req.method !== 'POST') {
@@ -61,17 +61,19 @@ Deno.serve(async (req) => {
       return new Response('bad_payload', { status: 400 })
     }
 
-    if (session.payment_status && session.payment_status !== 'paid') {
+    if (session.payment_status !== 'paid') {
       // 未付款完成：不记账，仍 200 避免 Stripe 无限重试（可按需改）
       console.warn('[stripe-webhook] session not paid', session.payment_status)
       return json({ ok: true, skipped: true })
     }
 
-    const { data, error } = await admin.rpc('claim_payment_from_stripe', {
-      p_user_id: userId,
-      p_session_id: sessionId,
-      p_customer_id: customerId,
-    })
+    const intent = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id
+    if (!intent) return new Response('missing_intent', {status:400})
+    const { data, error } = await admin.rpc('sfql_payment_event', { e: {
+      id:event.id, kind:event.type, created:event.created, live:event.livemode,
+      uid:userId, intent, session:sessionId, customer:customerId,
+      amount:session.amount_total, currency:session.currency,
+    } })
 
     if (error) {
       console.error('[stripe-webhook] claim failed', error)
@@ -139,10 +141,13 @@ async function handleRefundEvent(
     return json({ ok: true, skipped: true, reason: 'user_unresolved' })
   }
 
-  const { data, error } = await admin.rpc('revoke_payment_from_stripe', {
-    p_user_id: userId,
-    p_refund_id: refundId,
-  })
+  const intent = typeof charge!.payment_intent === 'string' ? charge!.payment_intent : charge!.payment_intent?.id
+  if (!intent) return new Response('missing_intent', {status:400})
+  const { data, error } = await admin.rpc('sfql_payment_event', { e: {
+    id:event.id, kind:event.type, created:event.created, live:event.livemode,
+    uid:userId, intent, refund:refundId, currency:charge!.currency,
+    amount:event.type === 'charge.refunded' ? charge!.amount_refunded : (event.data.object as Stripe.Refund).amount,
+  } })
 
   if (error) {
     console.error('[stripe-webhook] revoke failed', error)

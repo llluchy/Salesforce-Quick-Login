@@ -22,15 +22,16 @@
             </div>
           </div>
 
+          <OperationsPanel v-if="!showPaymentRequired && mode === 'menu'" placement="account" />
           <!-- 模式切换 -->
-          <div class="mode-tabs" v-if="!loading">
+          <div class="mode-tabs" v-if="!loading && !showPaymentRequired">
             <button :class="['mode-tab', { active: mode === 'menu' }]" @click="mode = 'menu'">{{ t('account.tabMenu') }}</button>
             <button :class="['mode-tab', { active: mode === 'password' }]" @click="mode = 'password'">{{ t('account.tabPassword') }}</button>
           </div>
 
           <!-- 菜单模式 -->
           <div class="menu-section" v-if="mode === 'menu'">
-            <button class="btn-action btn-backup" @click="openExport" :disabled="loading">
+            <button v-if="!showPaymentRequired || policy?.state === 'frozen'" class="btn-action btn-backup" @click="openExport" :disabled="loading">
               <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M10 3v10"/>
                 <path d="M6 9l4 4 4-4"/>
@@ -38,7 +39,7 @@
               </svg>
               <span>{{ t('account.exportData') }}</span>
             </button>
-            <button class="btn-action btn-backup" @click="openImport" :disabled="loading">
+            <button class="btn-action btn-backup" v-if="!showPaymentRequired" @click="openImport" :disabled="loading">
               <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M10 13V3"/>
                 <path d="M6 7l4-4 4 4"/>
@@ -46,7 +47,7 @@
               </svg>
               <span>{{ t('account.importData') }}</span>
             </button>
-            <button class="btn-action btn-secondary" @click="mode = 'reencrypt'" :disabled="loading">
+            <button class="btn-action btn-secondary" v-if="!showPaymentRequired" @click="mode = 'reencrypt'" :disabled="loading">
               <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M2 10a8 8 0 018-8v8h8a8 8 0 01-8 8v-8H2z"/>
               </svg>
@@ -282,6 +283,8 @@
 <script setup>
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import OperationsPanel from './OperationsPanel.vue'
+import { usePaymentGate } from '../composables/usePaymentGate.js'
 import { useAuth } from '../composables/useAuth'
 import { useAccountBackup } from '../composables/useAccountBackup'
 
@@ -291,6 +294,7 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'signed-out', 'data-imported'])
 
+const { showPaymentRequired, policy } = usePaymentGate()
 const { t } = useI18n()
 const { signOut, changePassword, reencryptAll, currentUser } = useAuth()
 const { exportAccountBackup, importAccountBackup } = useAccountBackup()

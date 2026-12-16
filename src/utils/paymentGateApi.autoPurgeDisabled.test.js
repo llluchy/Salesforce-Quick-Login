@@ -33,32 +33,9 @@ describe('auto payment purge disabled', () => {
     const calls = []
     const fetchImpl = async (url) => {
       calls.push(String(url))
-      if (String(url).includes('/app_config')) {
-        return new Response(JSON.stringify([{ key: 'payment_master', value: { enabled: true } }]), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' }
-        })
-      }
-      if (String(url).includes('/user_billing')) {
-        return new Response(
-          JSON.stringify([
-            {
-              is_paid: false,
-              paid_at: null,
-              deactivate_purged_at: null,
-              pay_phase_started_at: null,
-              unpaid_grace_expires_at: null,
-              unpaid_purged_at: null
-            }
-          ]),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        )
-      }
-      if (String(url).includes('/user_metadata')) {
-        return new Response(
-          JSON.stringify([{ payment_choice: 'deactivate', payment_choice_at: 't0' }]),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        )
+      if (String(url).includes('/rpc/sfql_guest_gate')) return Response.json(true)
+      if (String(url).includes('/rpc/sfql_status')) {
+        return Response.json({ uid:'00000000-0000-0000-0000-000000000099', paid:false, choice:'deactivate', state:'frozen' })
       }
       throw new Error('unexpected url ' + url)
     }
@@ -89,32 +66,9 @@ describe('boot payment billing with session but locked', () => {
     const calls = []
     const fetchImpl = async (url) => {
       calls.push(String(url))
-      if (String(url).includes('/app_config')) {
-        return new Response(JSON.stringify([{ key: 'payment_master', value: { enabled: true } }]), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' }
-        })
-      }
-      if (String(url).includes('/user_billing')) {
-        return new Response(
-          JSON.stringify([
-            {
-              is_paid: isPaid,
-              paid_at: isPaid ? '2026-01-01T00:00:00Z' : null,
-              deactivate_purged_at: null,
-              pay_phase_started_at: null,
-              unpaid_grace_expires_at: null,
-              unpaid_purged_at: null
-            }
-          ]),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        )
-      }
-      if (String(url).includes('/user_metadata')) {
-        return new Response(JSON.stringify([{ payment_choice: null, payment_choice_at: null }]), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' }
-        })
+      if (String(url).includes('/rpc/sfql_guest_gate')) return Response.json(true)
+      if (String(url).includes('/rpc/sfql_status')) {
+        return Response.json({ uid:'00000000-0000-0000-0000-000000000001', paid:isPaid, choice:null, state:isPaid ? 'paid' : 'frozen' })
       }
       throw new Error('unexpected url ' + url)
     }
@@ -136,7 +90,7 @@ describe('boot payment billing with session but locked', () => {
     assert.equal(snapshot.isAuthed, false)
     assert.equal(snapshot.access.requireLogin, true)
     assert.equal(snapshot.access.requirePayment, false)
-    assert.equal(calls.some((u) => u.includes('/user_billing')), true)
+    assert.equal(calls.some((u) => u.includes('/rpc/sfql_status')), true)
   })
 
   it('without accessToken skips billing and marks unpaid', async () => {
@@ -153,7 +107,7 @@ describe('boot payment billing with session but locked', () => {
 
     assert.equal(snapshot.isPaid, false)
     assert.equal(snapshot.billingReadOk, true)
-    assert.equal(calls.some((u) => u.includes('/user_billing')), false)
+    assert.equal(calls.some((u) => u.includes('/rpc/sfql_status')), false)
   })
 })
 
@@ -204,7 +158,7 @@ describe('payment gate sticky allow on transient failure', () => {
       }
     }
     const fetchImpl = async (url) => {
-      if (String(url).includes('/app_config')) {
+      if (String(url).includes('/rpc/sfql_status')) {
         return new Response(JSON.stringify({ message: 'down' }), {
           status: 503,
           headers: { 'Content-Type': 'application/json' }
@@ -262,32 +216,8 @@ describe('payment gate sticky allow on transient failure', () => {
       }
       const auth = init?.headers?.Authorization || ''
       tokensSeen.push(auth)
-      if (String(url).includes('/app_config')) {
-        return new Response(JSON.stringify([{ key: 'payment_master', value: { enabled: true } }]), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' }
-        })
-      }
-      if (String(url).includes('/user_billing')) {
-        return new Response(
-          JSON.stringify([
-            {
-              is_paid: true,
-              paid_at: '2026-01-01T00:00:00Z',
-              deactivate_purged_at: null,
-              pay_phase_started_at: null,
-              unpaid_grace_expires_at: null,
-              unpaid_purged_at: null
-            }
-          ]),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        )
-      }
-      if (String(url).includes('/user_metadata')) {
-        return new Response(JSON.stringify([{ payment_choice: null, payment_choice_at: null }]), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' }
-        })
+      if (String(url).includes('/rpc/sfql_status')) {
+        return Response.json({ uid:'00000000-0000-0000-0000-000000000088', paid:true, choice:null, state:'paid' })
       }
       throw new Error('unexpected ' + url)
     }
@@ -303,5 +233,16 @@ describe('payment gate sticky allow on transient failure', () => {
     assert.equal(snapshot.access.allow, true)
     assert.equal(saved?.access_token, 'fresh')
     assert.ok(tokensSeen.some((h) => String(h).includes('fresh')))
+  })
+})
+
+describe('v2 server clock', () => {
+  it('does not reuse pre-activation access at the boundary even if local time differs', () => {
+    const cache = {
+      switchReadOk: true, billingReadOk: true, fetchedAt: 500, access: { allow: true },
+      policy: { state: 'scheduled', now: '2027-01-01T00:00:00Z', start: '2027-01-01T00:00:01Z' }
+    }
+    assert.equal(isPaymentGateStickyAllow(cache, 1499), true)
+    assert.equal(isPaymentGateStickyAllow(cache, 1500), false)
   })
 })

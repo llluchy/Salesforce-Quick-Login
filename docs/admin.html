@@ -267,6 +267,16 @@
       padding: 8px 12px;
       font-size: 12px;
     }
+
+    .ops-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:16px 0}
+    .ops-grid label {display:grid;gap:6px;align-content:start}
+    .ops-grid input,.ops-grid select,.ops-grid textarea, #stateFilter {background:#101725;color:#e1ebf7;border:1px solid #384963;border-radius:7px;padding:10px;min-width:0;width:100%;font:inherit}
+    .ops-grid input[type=checkbox] {width:auto;justify-self:start}
+    details {padding:14px 0;border-top:1px solid #364059}
+    summary {cursor:pointer;color:#a7d8ff}
+    pre {white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.7 monospace}
+    #metrics {padding:16px 0;color:#8ee7ce;line-height:1.8}
+    #userDetail {background:#121925;padding:14px;margin:12px 0;border-radius:8px}
   </style>
 </head>
 <body>
@@ -290,29 +300,38 @@
 
     <div id="panelView" class="hidden">
       <div id="userLine" class="user-line"></div>
-      <div class="status-box">
-        <div class="status-row">
-          <span class="status-label">付费总开关</span>
-          <span id="masterBadge" class="badge badge-off">提醒阶段</span>
+      <div id="metrics"></div>
+      <details open><summary>新版收费计划</summary>
+        <p class="hint">调查模式不会自动收费。选择定时启用后，只有到达指定时间才会冻结。立即启用从保存时起算。日期按浏览器本地时区显示。固定价格 ¥5。</p>
+        <div class="ops-grid">
+          <label>模式<select id="mode"><option value="free">免费</option><option value="survey">调查</option><option value="scheduled">定时启用</option><option value="paid">立即启用</option></select></label>
+          <label>计划时间<input id="planned" type="datetime-local" step="1"></label>
+          <label>付款期（天）<input type="number" id="days" min="1" max="365"></label>
+          <label>提前付款<input id="early" type="checkbox"></label>
+          <label>调查版本<input id="survey" type="number" min="1"></label>
+          <label>提前提醒天数（逗号分隔）<input id="reminders"></label>
+          <label>联系邮箱<input type="email" id="contact"></label>
+          <label>协议版本（改正文须递增）<input id="agreement" type="number" min="0"></label>
+          <label>强制同意本版协议<input id="required" type="checkbox"></label>
         </div>
-        <div class="status-row">
-          <span class="status-label">enabled</span>
-          <span id="masterEnabled" class="status-value">—</span>
+        <details><summary>多语言提示、公告和协议</summary>
+          <p class="hint">提示支持 {date}、{days}、{deadline}、{contact}。留空使用内置翻译。强制协议须填写三种语言的正文。</p>
+          <div id="messages"></div>
+        </details>
+        <button id="publishPolicy" class="btn-safe">发布新版配置</button>
+      </details>
+      <details><summary>模拟当前管理员账号（有效期一小时）</summary>
+        <p class="hint">在扩展里登录相同账号并刷新。模拟期间无法创建订单。正式用户和付款记录不变。</p>
+        <div class="ops-grid">
+          <label>模拟模式<select id="simMode"><option value="paid">收费</option><option value="survey">调查</option><option value="free">免费</option></select></label>
+          <label>模拟当前时间<input id="simNow" type="datetime-local" step="1"></label>
+          <label>模拟收费开始<input id="simStart" type="datetime-local" step="1"></label>
+          <label>模拟已付费<input id="simPaid" type="checkbox"></label>
         </div>
-        <div class="status-row">
-          <span class="status-label">updated_at</span>
-          <span id="masterUpdatedAt" class="status-value">—</span>
-        </div>
-        <div class="status-row">
-          <span class="status-label">updated_by</span>
-          <span id="masterUpdatedBy" class="status-value">—</span>
-        </div>
-      </div>
-      <p class="hint">
-        关 = 提醒阶段（不挡功能）；开 = 收费阶段（须登录且已付费才可用工具）。
-        打开开关不会自动删除任何用户数据；清数据只能在下方用户列表手动操作。
-      </p>
-      <button id="toggleBtn" class="btn-safe" type="button">切换总开关</button>
+        <button id="simulate" class="btn-ghost">开始模拟</button>
+        <button id="endSimulation" class="btn-ghost">结束模拟</button>
+      </details>
+      <details><summary>最近 30 次操作</summary><pre id="opsAudit"></pre></details>
       <div class="btn-row">
         <button id="refreshBtn" class="btn-ghost" type="button">刷新状态</button>
         <button id="logoutBtn" class="btn-ghost" type="button">退出登录</button>
@@ -325,6 +344,7 @@
           选择用户后，强确认可删除其全部业务数据（环境密文、分组、分享、密钥、登录日志、设置偏好等）。
           不会删除 Auth 登录账号，也不会放开普通用户互删。
         </p>
+        <select id="stateFilter"><option value="">全部状态（本页）</option></select>
         <div class="user-toolbar">
           <input id="userFilter" type="text" placeholder="按邮箱筛选（本页）">
           <button id="reloadUsersBtn" class="btn-ghost" type="button">刷新列表</button>
@@ -349,7 +369,7 @@
           <button id="nextPageBtn" class="btn-ghost" type="button">下一页</button>
         </div>
 
-        <div class="purge-panel">
+        <pre id="userDetail">选择用户查看付款与数据详情</pre><div class="purge-panel">
           <div id="purgeSelected" class="purge-selected">未选择用户</div>
           <p class="warn">
             此操作不可撤销。请先输入该用户邮箱，再输入确认词 DELETE，然后点击删除。
@@ -389,11 +409,6 @@
     const panelMsg = document.getElementById('panelMsg')
     const purgeMsg = document.getElementById('purgeMsg')
     const userLine = document.getElementById('userLine')
-    const masterBadge = document.getElementById('masterBadge')
-    const masterEnabled = document.getElementById('masterEnabled')
-    const masterUpdatedAt = document.getElementById('masterUpdatedAt')
-    const masterUpdatedBy = document.getElementById('masterUpdatedBy')
-    const toggleBtn = document.getElementById('toggleBtn')
     const refreshBtn = document.getElementById('refreshBtn')
     const logoutBtn = document.getElementById('logoutBtn')
     const loginBtn = document.getElementById('loginBtn')
@@ -410,7 +425,6 @@
     const confirmPhrase = document.getElementById('confirmPhrase')
     const purgeBtn = document.getElementById('purgeBtn')
 
-    let currentEnabled = false
     let usersPage = 1
     const usersPerPage = 50
     let usersCache = []
@@ -432,31 +446,52 @@
       userLine.textContent = email ? ('已登录：' + email) : '已登录'
     }
 
-    function renderMaster(data) {
-      currentEnabled = data.enabled === true
-      masterEnabled.textContent = String(currentEnabled)
-      masterUpdatedAt.textContent = data.updated_at || '—'
-      masterUpdatedBy.textContent = data.updated_by || '—'
-      if (currentEnabled) {
-        masterBadge.textContent = '收费阶段'
-        masterBadge.className = 'badge badge-on'
-        toggleBtn.textContent = '关闭总开关（回到提醒阶段）'
-        toggleBtn.className = 'btn-safe'
-      } else {
-        masterBadge.textContent = '提醒阶段'
-        masterBadge.className = 'badge badge-off'
-        toggleBtn.textContent = '打开总开关（进入收费阶段）'
-        toggleBtn.className = 'btn-danger'
-      }
+    const byId = id => document.getElementById(id)
+    const labels = {free:'免费',scheduled:'计划中',survey:'调查',new:'新用户',frozen:'冻结',paid:'已付款',expired:'待审核',cleared:'已清理'}
+    for (const [value,label] of Object.entries(labels)) byId('stateFilter').add(new Option(label,value))
+    byId('stateFilter').onchange=renderUsers
+    const copyFields={title:'调查标题',survey:'调查说明',frozen:'冻结说明',expired:'过期说明',new:'新用户提示',cleared:'已清理提示',announcement:'公告',agreement:'协议正文'}
+    const languages=['zh-CN','ja','en']
+    for(const lang of languages){
+      const section=document.createElement('details')
+      section.innerHTML='<summary>'+lang+'</summary><div class="ops-grid">'+Object.entries(copyFields).map(([key,label])=>
+        '<label>'+label+'<textarea rows="3" id="'+lang+key+'"></textarea></label>').join('')+'</div>'
+      byId('messages').append(section)
     }
-
+    let revision, adminId, detailReady=false
+    function localTime(value){
+      const d=new Date(value)
+      return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,19)
+    }
     function formatChoice(user) {
-      const paid = user.is_paid ? '已付费' : '未付费'
-      const choice = user.payment_choice || '—'
-      const purged = (user.deactivate_purged_at || user.unpaid_purged_at) ? ' · 已清业务' : ''
-      return paid + ' / ' + choice + purged
+      return (labels[user.state] || '未知') + ' / ' + ({continue:'继续',deactivate:'停用'}[user.choice] || '未选择')
     }
-
+    function displayDate(v){return v?new Date(v).toLocaleString():'—'}
+    async function showDetail(){
+      detailReady=false
+      updatePurgeControls()
+      const u=selectedUser
+      byId('userDetail').textContent=u?'加载中…':'选择用户查看付款与数据详情'
+      if(!u)return
+      try {
+        const d=await callAdmin('detail',{uid:u.id})
+        if(selectedUser!==u)return
+        detailReady=d.state==='expired' && !u.is_paid && !d.pending && !d.preview && !(d.history||[]).some(e=>e.live && e.kind==='checkout.session.completed')
+        byId('userDetail').textContent=[
+          u.email+' · '+formatChoice(u),
+          '注册 '+displayDate(u.created_at)+' · 上次登录 '+displayDate(u.last_sign_in_at),
+          '历史付款 '+displayDate(u.paid_at)+' · 退款 '+displayDate(u.refunded_at),
+          '付款截止 '+displayDate(d.deadline)+' · 当前协议 '+(d.accepted?'已同意':'未同意'),
+          '环境 '+d.environments+' · 分组 '+d.groups+' · 分享 '+d.shares+' · 查询 '+d.queries+' · 日志 '+d.logs,
+          '测试模拟 '+(d.preview?'开启':'关闭')+' · 结账保护 '+(d.pending?'开启':'关闭'),
+          ...(d.agreements||[]).map(a=>'协议 v'+a.version+' '+a.answer+' '+displayDate(a.answered_at)),
+          '付款与退款事件（同笔付款可能有多个事件）',
+          ...(d.history||[]).map(e=>[displayDate(e.happened_at),e.live?'正式':'测试',e.kind,e.amount/100,e.currency,e.intent].join(' ')),
+          detailReady?'已过期，允许人工审核清理':'受保护，禁止常规清理'
+        ].join('\n')
+        updatePurgeControls()
+      }catch(e){if(selectedUser===u)byId('userDetail').textContent=explainError(e)}
+    }
     function updatePurgeControls() {
       if (!selectedUser) {
         purgeSelected.textContent = '未选择用户'
@@ -470,7 +505,7 @@
         (confirmEmail.value || '').trim().toLowerCase() ===
         String(selectedUser.email || '').trim().toLowerCase()
       const phraseOk = (confirmPhrase.value || '').trim() === 'DELETE'
-      purgeBtn.disabled = !(emailOk && phraseOk && selectedUser.email)
+      purgeBtn.disabled = !detailReady || !(emailOk && phraseOk && selectedUser.email)
     }
 
     function escapeHtml(s) {
@@ -484,6 +519,7 @@
     function renderUsers() {
       const q = (userFilter.value || '').trim().toLowerCase()
       const rows = usersCache.filter(function (u) {
+        if (byId('stateFilter').value && u.state!==byId('stateFilter').value) return false
         if (!q) return true
         return String(u.email || '').toLowerCase().indexOf(q) >= 0
       })
@@ -557,9 +593,17 @@
 
     async function loadMaster() {
       setMsg(panelMsg, '读取中…', 'info')
-      const data = await callAdmin('get_payment_master')
-      if (data.error) throw new Error(data.error)
-      renderMaster(data)
+      const data=await callAdmin('settings')
+      const c=data.config
+      revision=data.revision
+      byId('metrics').textContent='版本 '+revision+' · '+labels[c.mode]+' · 生效 '+displayDate(c.start)+' · 账单账号 '+data.stats.users+' · 正式付款 '+data.stats.paid+' · 继续 '+(data.survey?.continue||0)+' · 停用 '+(data.survey?.deactivate||0)
+      byId('opsAudit').textContent=(data.audit||[]).map(a=>[displayDate(a.happened_at),a.operation,a.actor,a.uid].join(' ')).join('\n')
+      for(const k of ['mode','days','survey','agreement','contact','reminders']) byId(k).value=c[k]
+      for(const k of ['early','required']) byId(k).checked=c[k]
+      byId('planned').value=localTime(c.planned)
+      byId('simStart').value=localTime(c.start||c.planned)
+      byId('simNow').value=localTime(Date.now())
+      for(const lang of languages) for(const k in copyFields) byId(lang+k).value=c.messages[lang]?.[k]||''
       setMsg(panelMsg, '已刷新', 'ok')
     }
 
@@ -571,7 +615,7 @@
         selectedUser = usersCache.find(function (u) { return u.id === selectedUser.id }) || null
       }
       renderUsers()
-      updatePurgeControls()
+      showDetail()
       setMsg(purgeMsg, '用户列表已刷新', 'ok')
     }
 
@@ -583,7 +627,7 @@
       }
       showPanel(data.session.user?.email || '')
       try {
-        await callAdmin('whoami')
+        adminId=(await callAdmin('whoami')).user_id
         await loadMaster()
         await loadUsers()
       } catch (err) {
@@ -607,7 +651,7 @@
         if (error) throw error
         showPanel(data.user?.email || email)
         passwordInput.value = ''
-        await callAdmin('whoami')
+        adminId=(await callAdmin('whoami')).user_id
         await loadMaster()
         await loadUsers()
         setMsg(loginMsg, '', 'info')
@@ -634,25 +678,38 @@
       }
     })
 
-    toggleBtn.addEventListener('click', async function () {
-      const next = !currentEnabled
-      const warn = next
-        ? '确认打开付费总开关？将进入收费阶段：未登录/未付费用户将被挡。不会自动删除任何用户数据。'
-        : '确认关闭付费总开关？将回到提醒阶段。'
-      if (!window.confirm(warn)) return
-
-      toggleBtn.disabled = true
-      setMsg(panelMsg, '写入中…', 'info')
-      try {
-        const data = await callAdmin('set_payment_master', { enabled: next })
-        renderMaster(data)
-        setMsg(panelMsg, next ? '已进入收费阶段' : '已回到提醒阶段', 'ok')
-      } catch (err) {
-        setMsg(panelMsg, explainError(err), 'error')
-      } finally {
-        toggleBtn.disabled = false
-      }
-    })
+    async function changePolicy(action){
+      try{
+        const iso=k=>new Date(byId(k).value).toISOString()
+        const days=Number(byId('days').value)
+        if(action==='publish'){
+          const config={days,planned:iso('planned'),messages:{}}
+          for(const k of ['mode','contact']) config[k]=byId(k).value.trim()
+          for(const k of ['early','required']) config[k]=byId(k).checked
+          for(const k of ['survey','agreement']) config[k]=Number(byId(k).value)
+          config.reminders=byId('reminders').value.split(',').filter(x=>x.trim()).map(Number)
+          if(config.reminders.some(x=>!Number.isInteger(x)||x<1))throw Error('提醒天数需要正整数')
+          for(const lang of languages){
+            config.messages[lang]={}
+            for(const k in copyFields){
+              const value=byId(lang+k).value.trim()
+              if(value)config.messages[lang][k]=value
+            }
+          }
+          if(!confirm('确认向所有新版客户端发布 '+labels[config.mode]+' 模式？付款期 '+days+' 天。'+(config.required?'要求同意协议。':'')))return
+          await callAdmin(action,{revision,config})
+        }else{
+          const config=action==='preview'?{mode:byId('simMode').value,paid:byId('simPaid').checked,days,now:iso('simNow'),start:iso('simStart')}:null
+          await callAdmin(action,{uid:adminId,config})
+        }
+        await loadMaster()
+        await loadUsers()
+        setMsg(panelMsg,'已保存，请刷新扩展确认。','ok')
+      }catch(e){setMsg(panelMsg,explainError(e),'error')}
+    }
+    byId('publishPolicy').onclick=()=>changePolicy('publish')
+    byId('simulate').onclick=()=>changePolicy('preview')
+    byId('endSimulation').onclick=()=>changePolicy('end_preview')
 
     logoutBtn.addEventListener('click', async function () {
       await supabaseClient.auth.signOut()
@@ -669,12 +726,10 @@
       if (!tr) return
       const id = tr.getAttribute('data-id')
       selectedUser = usersCache.find(function (u) { return u.id === id }) || null
-      if (selectedUser && selectedUser.email) {
-        confirmEmail.value = selectedUser.email
-      }
+      confirmEmail.value = ''
       confirmPhrase.value = ''
       renderUsers()
-      updatePurgeControls()
+      showDetail()
       setMsg(purgeMsg, '', 'info')
     })
 

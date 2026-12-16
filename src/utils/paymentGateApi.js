@@ -10,7 +10,7 @@ import { resolvePaymentAccess } from './paymentAccess.js'
 import { ensureFreshSupabaseSession } from './supabaseSessionRefresh.js'
 
 export const PAYMENT_MASTER_KEY = 'payment_master'
-export const PAYMENT_GATE_CACHE_SESSION_KEY = 'sfql_payment_gate_cache'
+export const PAYMENT_GATE_CACHE_SESSION_KEY = 'sfql_payment_gate_cache_v2'
 export const PAYMENT_GATE_CACHE_TTL_MS = 120_000
 /** 同日已放行后，瞬时网络失败可沿用「已允许」快照的最长窗口（不放行未付费/未登录） */
 export const PAYMENT_GATE_STICKY_ALLOW_TTL_MS = 12 * 60 * 60 * 1000
@@ -102,49 +102,6 @@ export async function fetchPaymentMasterEnabled(options = {}) {
 }
 
 /**
- * @param {{ supabaseUrl?: string, anonKey?: string, accessToken: string, userId: string, fetchImpl?: typeof fetch }} options
- */
-export async function fetchOwnBillingSnapshot(options) {
-  const supabaseUrl = (options.supabaseUrl || SUPABASE_URL).replace(/\/$/, '')
-  const fetchFn = options.fetchImpl || fetch
-  const headers = {
-    ...restHeaders(options.accessToken),
-    apikey: options.anonKey || SUPABASE_ANON_KEY
-  }
-
-  const billingUrl =
-    `${supabaseUrl}/rest/v1/user_billing` +
-    `?user_id=eq.${encodeURIComponent(options.userId)}` +
-    `&select=is_paid,paid_at,deactivate_purged_at,pay_phase_started_at,unpaid_grace_expires_at,unpaid_purged_at`
-
-  const metaUrl =
-    `${supabaseUrl}/rest/v1/user_metadata` +
-    `?user_id=eq.${encodeURIComponent(options.userId)}` +
-    `&select=payment_choice,payment_choice_at`
-
-  const [billingRes, metaRes] = await Promise.all([
-    fetchFn(billingUrl, { headers }),
-    fetchFn(metaUrl, { headers })
-  ])
-
-  const billingBody = await parseRest(billingRes)
-  const metaBody = await parseRest(metaRes)
-  const billing = Array.isArray(billingBody) ? billingBody[0] : billingBody
-  const meta = Array.isArray(metaBody) ? metaBody[0] : metaBody
-
-  return {
-    isPaid: billing?.is_paid === true,
-    paidAt: billing?.paid_at || null,
-    deactivatePurgedAt: billing?.deactivate_purged_at || null,
-    payPhaseStartedAt: billing?.pay_phase_started_at || null,
-    unpaidGraceExpiresAt: billing?.unpaid_grace_expires_at || null,
-    unpaidPurgedAt: billing?.unpaid_purged_at || null,
-    paymentChoice: meta?.payment_choice ?? null,
-    paymentChoiceAt: meta?.payment_choice_at || null
-  }
-}
-
-/**
  * @deprecated 2026-12-07 自动清数据已禁用。保留导出以免旧调用方崩溃；恒不发请求。
  */
 export async function invokeTryPurgeOwnDeactivated() {
@@ -195,8 +152,15 @@ export async function clearPaymentGateSessionCache(storageSession) {
   }
 }
 
+export function policyTTL(policy) {
+  if (!policy) return Infinity
+  const boundary = policy.state === 'scheduled' ? policy.start : policy.state === 'frozen' ? policy.deadline : null
+  return Math.min(60000, boundary ? Math.max(0, Date.parse(boundary) - Date.parse(policy.now)) : Infinity)
+}
+
 export function isPaymentGateCacheFresh(cache, now = Date.now(), ttlMs = PAYMENT_GATE_CACHE_TTL_MS) {
   if (!cache || typeof cache.fetchedAt !== 'number') return false
+  if (cache.policy && now >= cache.fetchedAt + policyTTL(cache.policy)) return false
   return now - cache.fetchedAt < ttlMs
 }
 
@@ -206,6 +170,7 @@ export function isPaymentGateCacheFresh(cache, now = Date.now(), ttlMs = PAYMENT
  */
 export function isPaymentGateStickyAllow(cache, now = Date.now(), ttlMs = PAYMENT_GATE_STICKY_ALLOW_TTL_MS) {
   if (!cache || typeof cache.fetchedAt !== 'number') return false
+  if (cache.policy && now >= cache.fetchedAt + policyTTL(cache.policy)) return false
   if (cache.switchReadOk !== true || cache.billingReadOk === false) return false
   if (cache.access?.allow !== true) return false
   if (cache.fetchFailed === true) return false
@@ -241,30 +206,36 @@ async function fetchGateParts({
   anonKey,
   fetchImpl
 }) {
-  const masterPromise = fetchPaymentMasterEnabled({
-    accessToken,
-    supabaseUrl,
-    anonKey,
-    fetchImpl
-  }).then(
-    (enabled) => ({ ok: true, enabled }),
-    (error) => ({ ok: false, error })
-  )
-  const billingPromise =
-    accessToken && userId
-      ? fetchOwnBillingSnapshot({
-          accessToken,
-          userId,
-          supabaseUrl,
-          anonKey,
-          fetchImpl
-        }).then(
-          (row) => ({ ok: true, row }),
-          (error) => ({ ok: false, error })
-        )
-      : Promise.resolve({ ok: true, row: null, skipped: true })
-
-  return Promise.all([masterPromise, billingPromise])
+  // A signed-in client never inherits the development payment_master switch.
+  const loadPolicy = async () => {
+    const guest = !accessToken || !userId
+    const url = (supabaseUrl || SUPABASE_URL).replace(/\/$/, '')
+    const policy = await parseRest(await (fetchImpl || fetch)(url + '/rest/v1/rpc/' + (guest ? 'sfql_guest_gate' : 'sfql_status'), {
+      method: 'POST', headers: { ...restHeaders(accessToken), apikey: anonKey || SUPABASE_ANON_KEY },
+      body: '{}'
+    }))
+    if (guest && typeof policy === 'boolean') return { ok:true, enabled:policy }
+    if (policy?.uid !== userId || typeof policy.paid !== 'boolean' ||
+        !['free','survey','scheduled','paid','new','frozen','expired','cleared'].includes(policy.state)) {
+      throw new Error('invalid policy')
+    }
+    const enabled = !['free','survey','scheduled'].includes(policy.state) || !!policy.needsAgreement
+    return { ok: true, enabled, policy }
+  }
+  try {
+    const master = await loadPolicy()
+    const policy = master.policy
+    if (!policy) return [master, { ok:true, skipped:true }]
+    return [master, { ok:true, row:{
+      isPaid: policy.paid,
+      paymentChoice: policy.choice,
+      unpaidGraceExpiresAt: policy.deadline,
+      deactivatePurgedAt: policy.deactivatePurgedAt,
+      unpaidPurgedAt: policy.unpaidPurgedAt
+    } }]
+  } catch (error) {
+    return [{ ok:false, error }, { ok:false, error }]
+  }
 }
 
 function isUnauthorizedGateError(error) {
@@ -390,6 +361,7 @@ export async function loadPaymentGateSnapshot(options = {}) {
     // 2) 同用户「已放行」粘性快照 → 瞬时失败不踢成暂时不可用
     // 3) 否则 fail-closed
     const freshOn =
+      !staleCache?.policy &&
       isPaymentGateCacheFresh(staleCache) &&
       staleCache?.switchReadOk === true &&
       staleCache.switchEnabled === true
@@ -420,16 +392,18 @@ export async function loadPaymentGateSnapshot(options = {}) {
     return { ...staleCache, fromCache: true, stickyAllow: true }
   }
 
+  const policy = masterResult.policy
   const access = resolvePaymentAccess({
     switchEnabled,
     isAuthed,
-    isPaid: billing.isPaid === true,
+    isPaid: billing.isPaid === true && !policy?.needsAgreement,
     fetchFailed
   })
 
   const billingReadOk = billingResult.skipped === true || billingResult.ok === true
 
   const snapshot = {
+    policy,
     switchEnabled,
     switchReadOk,
     billingReadOk,

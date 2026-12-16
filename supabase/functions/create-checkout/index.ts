@@ -52,7 +52,7 @@ Deno.serve(async (req) => {
     // 用户 JWT 可读本人 user_billing；已付费则拒绝开新 Checkout
     const { data: billing, error: billingError } = await supabase
       .from('user_billing')
-      .select('is_paid')
+      .select('is_paid,stripe_checkout_session_id')
       .eq('user_id', userId)
       .maybeSingle()
 
@@ -61,7 +61,7 @@ Deno.serve(async (req) => {
       return json({ error: 'billing_unavailable' }, 500)
     }
 
-    if (billing?.is_paid === true) {
+    if (billing?.is_paid === true && !billing.stripe_checkout_session_id?.startsWith('cs_test_')) {
       return json({ error: 'already_paid' }, 409)
     }
 
@@ -70,6 +70,12 @@ Deno.serve(async (req) => {
       httpClient: Stripe.createFetchHttpClient(),
     })
 
+    const price = await stripe.prices.retrieve(priceId)
+    if (price.unit_amount !== 500 || price.currency !== 'cny' || price.type !== 'one_time' || !price.active) {
+      return json({error:'price_mismatch'},409)
+    }
+    const {data: allowed, error: holdError} = await supabase.rpc('sfql_begin_checkout')
+    if (holdError || allowed !== true) return json({error:'checkout_unavailable'},409)
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       line_items: [{ price: priceId, quantity: 1 }],

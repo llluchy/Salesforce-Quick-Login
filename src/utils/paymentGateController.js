@@ -15,7 +15,6 @@ import {
   readToolsDeviceWarn,
   readToolsDayTicket
 } from './toolsDayTicket.js'
-import { logToolsDayTicketAssert } from './toolsDayTicketDebug.js'
 
 export const PAYMENT_GATE_ACTIONS = new Set([
   'getPaymentAccess',
@@ -70,36 +69,18 @@ export function createPaymentGateMessageHandler(options = {}) {
     }
   }
 
-  async function maybeIssueFromSnapshot(snapshot, reason = 'payment_gate_allow') {
+  async function maybeIssueFromSnapshot(snapshot) {
     if (snapshot?.access?.allow !== true) return
     const uid =
       snapshot.cacheUserId && snapshot.cacheUserId !== '__anon__'
         ? snapshot.cacheUserId
         : await readSessionUserId()
-    if (uid) await issueToolsDayTicket({ userId: uid, storage, reason })
-  }
-
-  // TEMP: tools day ticket debug — assert 放行/拒绝打点
-  async function logAssertResult(result) {
-    try {
-      if (!result || typeof result !== 'object') return
-      await logToolsDayTicketAssert({
-        ok: result.ok === true,
-        reason: result.reason || result.decision || (result.ok ? 'allowed' : 'denied'),
-        via: result.via || '',
-        storage
-      })
-    } catch {
-      /* debug must not block */
-    }
+    if (uid) await issueToolsDayTicket({ snapshot, userId: uid, storage })
   }
 
   async function assertToolsAllowedOnce() {
     const ticketHit = await toolsTicketGate()
-    if (ticketHit) {
-      await logAssertResult({ ...ticketHit, reason: 'tools_day_ticket' })
-      return ticketHit
-    }
+    if (ticketHit) return ticketHit
 
     let snapshot
     try {
@@ -115,18 +96,13 @@ export function createPaymentGateMessageHandler(options = {}) {
         }
       }
       if (decision === 'proceed') {
-        await maybeIssueFromSnapshot(snapshot, 'assert_payment_gate')
-        const allowed = { ok: true, snapshot, decision, via: 'payment_gate', reason: 'payment_gate' }
-        await logAssertResult(allowed)
-        return allowed
+        await maybeIssueFromSnapshot(snapshot)
+        return { ok: true, snapshot, decision, via: 'payment_gate' }
       }
       // 云检失败但可能已有票（竞态）：再认一次
       const again = await toolsTicketGate()
-      if (again) {
-        await logAssertResult({ ...again, reason: 'tools_day_ticket_race' })
-        return again
-      }
-      const denied = {
+      if (again) return again
+      return {
         ok: false,
         snapshot,
         decision,
@@ -134,16 +110,11 @@ export function createPaymentGateMessageHandler(options = {}) {
         error: decision,
         reason: snapshot.access?.reason || decision
       }
-      await logAssertResult(denied)
-      return denied
     } catch (error) {
       const again = await toolsTicketGate()
-      if (again) {
-        await logAssertResult({ ...again, reason: 'tools_day_ticket_after_error' })
-        return again
-      }
+      if (again) return again
       // 工具入口：无票时读门异常一律 fail-closed
-      const denied = {
+      return {
         ok: false,
         snapshot: null,
         decision: 'blocked',
@@ -151,8 +122,6 @@ export function createPaymentGateMessageHandler(options = {}) {
         error: 'blocked',
         reason: error?.message || 'switch_fetch_failed'
       }
-      await logAssertResult(denied)
-      return denied
     }
   }
 
@@ -163,19 +132,14 @@ export function createPaymentGateMessageHandler(options = {}) {
     const timeoutMs =
       typeof opts.timeoutMs === 'number' ? opts.timeoutMs : defaultAssertTimeoutMs
     // 先认票再进可能挂起的云检；超时回调必须同步，避免二次 await storage 再挂死
-    return raceWithTimeout(assertToolsAllowedOnce(), timeoutMs, () => {
-      const timedOut = {
-        ok: false,
-        snapshot: null,
-        decision: 'blocked',
-        success: false,
-        error: 'blocked',
-        reason: 'gate_timeout'
-      }
-      // 超时路径不可 await；fire-and-forget 打点
-      void logAssertResult(timedOut)
-      return timedOut
-    })
+    return raceWithTimeout(assertToolsAllowedOnce(), timeoutMs, () => ({
+      ok: false,
+      snapshot: null,
+      decision: 'blocked',
+      success: false,
+      error: 'blocked',
+      reason: 'gate_timeout'
+    }))
   }
 
   function handlePaymentGateMessage(request, _sender, sendResponse) {
@@ -186,7 +150,7 @@ export function createPaymentGateMessageHandler(options = {}) {
       if (action === 'refreshPaymentGate') {
         const snapshot = await resolveSnapshot(true)
         // 工具侧 refresh 不吊销当日票；放行时签发
-        await maybeIssueFromSnapshot(snapshot, 'tools_refresh_allow')
+        await maybeIssueFromSnapshot(snapshot)
         return { success: true, ...snapshot }
       }
 
@@ -231,7 +195,7 @@ export function createPaymentGateMessageHandler(options = {}) {
       }
 
       const snapshot = await resolveSnapshot(false)
-      await maybeIssueFromSnapshot(snapshot, 'get_payment_access_allow')
+      await maybeIssueFromSnapshot(snapshot)
       return {
         success: true,
         allow: snapshot.access?.allow === true,

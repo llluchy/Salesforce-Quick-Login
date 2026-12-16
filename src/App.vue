@@ -40,7 +40,7 @@
           @account="accountDialogVisible = true"
         />
 
-        <!-- 页面栏关掉后，面板里仍可打开日志/查询/对象；日票 TEMP debug 挂网页右侧浮栏三钮旁（content.js） -->
+        <!-- 页面栏关掉后，面板里仍可打开日志/查询/对象 -->
         <PanelTools variant="app" />
 
         <div class="env-search">
@@ -207,15 +207,8 @@
         </div>
       </div>
 
-      <!-- 提醒窗：仅提醒阶段且未选择时可见；收费阶段不展示。协议改到注册页勾选。 -->
-      <PaymentReminderModal
-        v-if="isAuthed"
-        :visible="paymentReminderVisible && paymentSwitchEnabled !== true"
-        :saving="paymentReminderSaving"
-        :error="paymentReminderError"
-        :contact-emails="paymentReminderEmails"
-        @choose="handlePaymentReminderChoose"
-      />
+      <OperationsPanel v-if="isAuthed && !bootOverlay.visible && !showPaymentRequired"
+        :key="currentUser?.id" placement="notice" />
 
       <!-- 启动 / 同步遮罩 -->
       <div v-if="bootOverlay.visible" class="boot-overlay">
@@ -263,16 +256,10 @@ import AuthScreen from './components/AuthScreen.vue'
 import AccountDialog from './components/AccountDialog.vue'
 import ShareDialog from './components/ShareDialog.vue'
 import TrashDialog from './components/TrashDialog.vue'
-import PaymentReminderModal from './components/PaymentReminderModal.vue'
+import OperationsPanel from './components/OperationsPanel.vue'
 import PaymentRequiredView from './components/PaymentRequiredView.vue'
-import { usePaymentReminder } from './composables/usePaymentReminder'
+
 import { usePaymentGate } from './composables/usePaymentGate.js'
-import { getSupabase } from './composables/useSupabase'
-import {
-  clearPaymentMasterCache,
-  getPaymentMasterEnabled,
-  supabaseAppConfigIo
-} from './utils/paymentMaster'
 import {
   DAY_UNLOCK_STORAGE_KEY,
   isDayUnlockPackValid
@@ -295,106 +282,27 @@ const { loadEnvironments, saveEnvironments, deleteEnvironment, loadTrashedEnviro
 const { isAuthed, getCryptoKeyRaw, currentUser, getSession, getUnlockStatus } = useAuth()
 const { login, fillTotpCode } = useLogin()
 const { generateCode, scanQR } = useTotp()
-const {
-  visible: paymentReminderVisible,
-  saving: paymentReminderSaving,
-  error: paymentReminderError,
-  contactEmails: paymentReminderEmails,
-  refresh: refreshPaymentReminder,
-  choose: choosePaymentReminder,
-  reset: resetPaymentReminder
-} = usePaymentReminder()
-
-const handlePaymentReminderChoose = async (choice) => {
-  await choosePaymentReminder(choice)
-}
-
-function paymentSessionArea() {
-  try {
-    if (typeof chrome !== 'undefined' && chrome.storage?.session) {
-      return chrome.storage.session
-    }
-  } catch {
-    /* ignore */
-  }
-  return null
-}
-
-/** 付费门快照在此窗口内视为可复用，避免 onAuthed / 提醒窗再打一轮 master+billing */
+const { showPaymentRequired, lastFetchedAt: paymentGateFetchedAt, refreshPaymentGate, policy } = usePaymentGate()
 const PAYMENT_GATE_BOOT_REUSE_MS = 30_000
-
-const {
-  switchEnabled: paymentSwitchEnabled,
-  paymentChoice: paymentGateChoice,
-  showPaymentRequired,
-  lastFetchedAt: paymentGateFetchedAt,
-  refreshPaymentGate
-} = usePaymentGate()
-
-/**
- * 驱动提醒窗。优先复用刚拉过的付费门快照（开关 + choice），避免重复 getSession/billing。
- * 协议已改到注册页勾选，打开插件不再检查/弹用户协议。
- */
-const refreshPaymentGates = async (_options = {}) => {
-  if (!isAuthed.value || !currentUser.value?.id) {
-    resetPaymentReminder()
-    return
-  }
-  const force = _options.force === true
-  const gateAge = Date.now() - (paymentGateFetchedAt.value || 0)
-  const canReuseGate = !force && gateAge >= 0 && gateAge < PAYMENT_GATE_BOOT_REUSE_MS
-
-  let switchEnabled = false
-  if (canReuseGate) {
-    switchEnabled = paymentSwitchEnabled.value === true
-    syncLog.info('payment gates: reuse gate snapshot', { switchEnabled, gateAge })
-  } else {
-    const client = getSupabase()
-    const area = paymentSessionArea()
-    try {
-      await clearPaymentMasterCache(area)
-      if (!client) throw new Error('no_supabase')
-      switchEnabled = await getPaymentMasterEnabled({
-        io: supabaseAppConfigIo(client),
-        sessionArea: area,
-        force: true
-      }) === true
-    } catch (e) {
-      syncLog.warn('payment gates: switch read failed', e?.message || e)
-      // 读失败：不弹提醒（fail-open）
-      resetPaymentReminder()
-      return
-    }
-    syncLog.info('payment gates: switch', { switchEnabled })
-  }
-
-  // 收费阶段：绝不弹提醒窗
-  if (switchEnabled) {
-    resetPaymentReminder()
-    return
-  }
-
-  const reminderOpts = { switchEnabled: false, force: true }
-  if (canReuseGate) {
-    reminderOpts.knownChoice = paymentGateChoice.value ?? null
-  }
-  await refreshPaymentReminder(reminderOpts)
-}
+let policyTimer
+watch(policy, value => {
+  clearTimeout(policyTimer)
+  if (!value) return
+  const target = value.state === 'scheduled' ? value.start : value.state === 'frozen' ? value.deadline : null
+  const wait = target && !value.preview ? Date.parse(target) - Date.parse(value.now) : Infinity
+  policyTimer = setTimeout(onVisibilityRefreshGates, Math.max(1000, Math.min(60000, wait + 200)))
+})
+onBeforeUnmount(() => clearTimeout(policyTimer))
 
 const onVisibilityRefreshGates = () => {
   if (document.visibilityState !== 'visible') return
   if (!isAuthed.value || _onAuthedRunning) return
-  // 同时刷收费门：侧栏开着时 Dashboard 拨 ON，须切到付费页，不能只刷提醒
+  // 管理员修改配置后，侧栏在重新可见或计时到期时刷新。
   ;(async () => {
     try {
       await refreshPaymentGate({ force: true })
     } catch (e) {
       syncLog.warn('payment gate visibility refresh failed', e?.message || e)
-    }
-    try {
-      await refreshPaymentGates()
-    } catch (e) {
-      syncLog.warn('payment gates visibility refresh failed', e?.message || e)
     }
   })()
 }
@@ -430,20 +338,8 @@ async function migrateThenLoad() {
 watch(showPaymentRequired, async (needPay, wasNeedPay) => {
   if (!isAuthed.value) return
   if (needPay === true && wasNeedPay === false) {
-    // 进入收费门：提醒窗无意义，先收起
-    resetPaymentReminder()
     environments.value = []
     groups.value = []
-    // 启动检查尚未结束时，保持白底，不提前露出付款页
-    if (_onAuthedRunning || bootOverlay.value.visible) {
-      return
-    }
-    try {
-      await nextTick()
-      await refreshPaymentGates()
-    } catch (e) {
-      syncLog.warn('payment gates refresh failed (switch ON)', e?.message || e)
-    }
     return
   }
   if (wasNeedPay === true && needPay === false) {
@@ -451,7 +347,6 @@ watch(showPaymentRequired, async (needPay, wasNeedPay) => {
     showBoot(t('boot.loginSuccess'), t('boot.syncing'))
     try {
       await nextTick()
-      await refreshPaymentGates()
       await migrateThenLoad()
     } catch (e) {
       console.error('[App] 付费门解除后加载数据失败', e)
@@ -1188,23 +1083,14 @@ const onAuthed = async () => {
     syncLog.error('刷新收费门失败', e)
   }
   if (showPaymentRequired.value) {
-    // 收费阶段不弹提醒窗；协议已在注册时完成
-    resetPaymentReminder()
     // 仅清 UI 列表；付费制不以 local 为业务真相源（migrate 只读一次性遗留键）
     environments.value = []
     groups.value = []
     // 已解锁：仍广播浮动栏（点击工具仍走付费门）
     publishToolFloatVisibility()
-    try {
-      await nextTick()
-      await refreshPaymentGates()
-    } catch (e) {
-      syncLog.warn('payment gates refresh failed (pay wall)', e?.message || e)
-    } finally {
-      _dataLoadDone = true
-      hideBoot()
-      _onAuthedRunning = false
-    }
+    _dataLoadDone = true
+    hideBoot()
+    _onAuthedRunning = false
     return
   }
 
@@ -1215,18 +1101,10 @@ const onAuthed = async () => {
     console.error('[App] onAuthed loadData 异常', e)
   }
 
-  // 提醒阶段选择：在 hideBoot 前判定完，避免闪一下再弹
-  try {
-    await nextTick()
-    await refreshPaymentGates()
-  } catch (e) {
-    syncLog.warn('payment gates refresh failed', e?.message || e)
-  } finally {
-    publishToolFloatVisibility()
-    _dataLoadDone = true
-    hideBoot()
-    _onAuthedRunning = false
-  }
+  publishToolFloatVisibility()
+  _dataLoadDone = true
+  hideBoot()
+  _onAuthedRunning = false
 }
 
 const onSignedOut = () => {
@@ -1242,7 +1120,6 @@ const onSignedOut = () => {
   restoringId.value = ''
   environments.value = []
   groups.value = []
-  resetPaymentReminder()
   _dataLoadDone = false
   hideBoot()
   if (groupSortable) {

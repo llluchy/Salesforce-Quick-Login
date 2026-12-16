@@ -42,8 +42,8 @@ export function useAccountBackup() {
     }
 
     const [environments, groups] = await Promise.all([
-      loadEnvironments(),
-      loadGroups()
+      loadEnvironments({ backup: true }),
+      loadGroups({ backup: true })
     ])
 
     const plain = buildBackupPlain({ environments, groups })

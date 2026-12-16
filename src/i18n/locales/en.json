@@ -811,6 +811,18 @@
     "openRecordTitle": "Open this record in Salesforce",
     "openRecordDisabled": "No record Id on this page"
   },
+  "ops": {
+    "survey": "Usage survey. Change your answer anytime. It does not affect access or payment.",
+    "date": "Planned start: {date}. Existing unpaid accounts have {days} days from activation to pay.",
+    "frozen": "Account frozen. Pay before {date}. Export a backup from the account menu.",
+    "expired": "Service has stopped. Payment restores access until an administrator clears the data.",
+    "cleared": "Extension data was cleared. Contact support.",
+    "new": "New accounts require payment.",
+    "preview": "Preview only. No charges or responses will be saved.",
+    "retry": "Unable to verify status. Retry.",
+    "remaining": "{hours} hours left",
+    "saved": "Saved"
+  },
   "paymentReminder": {
     "title": "This extension plans to switch to a one-time paid plan on January 1, 2027",
     "fee": "The fee is a one-time ¥5 CNY (about US$0.70 / about ¥110 JPY). After you pay, access is permanent and tied to your extension account, so you can sign in again from any client.",

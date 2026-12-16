@@ -59,6 +59,17 @@ describe('toolsDayTicket', () => {
     )
   })
 
+  it('expires the ticket at the scheduled cutoff even on the same day', async () => {
+    const storage = createMemoryStorage()
+    const snapshot = {
+      fetchedAt: Date.now() - 2000,
+      policy: { state: 'scheduled', now: '2027-01-01T00:00:00Z', start: '2027-01-01T00:00:01Z' }
+    }
+    const ticket = await issueToolsDayTicket({ snapshot, userId: 'user-a', storage })
+    assert.equal(ticket.expires, snapshot.fetchedAt + 1000)
+    assert.equal(await hasValidToolsDayTicket(storage), false)
+  })
+
   it('issue / read / revoke round-trip', async () => {
     const storage = createMemoryStorage()
     const ticket = await issueToolsDayTicket({ userId: 'user-a', storage })

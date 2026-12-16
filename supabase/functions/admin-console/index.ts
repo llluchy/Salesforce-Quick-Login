@@ -1,7 +1,7 @@
 // 管理员控制台 API：校验用户 JWT + ADMIN_EMAILS / ADMIN_USER_IDS 白名单，
 // 用 service_role 读写 app_config.payment_master，并支持手动清用户业务数据。
 // 密钥仅环境变量，不进 git。不删 auth.users；普通用户经 RLS 不能互删。
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 
 const PAYMENT_MASTER_KEY = 'payment_master'
 const MAX_LIST_PAGE_SIZE = 200
@@ -70,6 +70,12 @@ Deno.serve(async (req) => {
       auth: { persistSession: false, autoRefreshToken: false },
     })
 
+    if (['settings','publish','preview','end_preview','detail'].includes(action)) {
+      const {data,error} = await admin.rpc('sfql_admin',{actor:user.id,action,payload:body})
+      if (error) return json({error:error.message},400)
+      return json(data)
+    }
+
     if (action === 'get_payment_master') {
       const row = await readPaymentMaster(admin)
       if (row.error) return json({ error: row.error }, 500)
@@ -96,7 +102,13 @@ Deno.serve(async (req) => {
         console.error('[admin-console] list_users failed', result.error)
         return json({ error: 'list_users_failed' }, 500)
       }
-      return json(result.data)
+      const rows = result.data!.users
+      if (rows.length) {
+        const {data,error}=await admin.rpc('sfql_admin',{actor:user.id,action:'statuses',payload:{ids:rows.map(r=>r.id)}})
+        if (error) return json({error:'statuses_unavailable'},500)
+        for (const row of rows) Object.assign(row,data[row.id])
+      }
+      return json(result.data!)
     }
 
     if (action === 'purge_user_data') {
@@ -110,7 +122,7 @@ Deno.serve(async (req) => {
       if (!confirmEmail) return json({ error: 'confirm_email_required' }, 400)
       if (confirmPhrase !== 'DELETE') return json({ error: 'confirm_phrase_required' }, 400)
 
-      const result = await purgeUserBusinessData(admin, userId, confirmEmail)
+      const result = await purgeUserBusinessData(admin, userId, confirmEmail, user.id)
       if (result.error) {
         const status =
           result.error === 'email_mismatch' ||
@@ -123,7 +135,7 @@ Deno.serve(async (req) => {
         }
         return json({ error: result.error }, status)
       }
-      return json(result.data)
+      return json(result.data!)
     }
 
     if (action === 'whoami') {
@@ -171,7 +183,7 @@ function parseEnabled(value: unknown): boolean {
   return (obj as { enabled?: unknown }).enabled === true
 }
 
-async function readPaymentMaster(admin: ReturnType<typeof createClient>) {
+async function readPaymentMaster(admin: SupabaseClient) {
   const { data, error } = await admin
     .from('app_config')
     .select('key, value, updated_at, updated_by')
@@ -192,7 +204,7 @@ async function readPaymentMaster(admin: ReturnType<typeof createClient>) {
 }
 
 async function setPaymentMaster(
-  admin: ReturnType<typeof createClient>,
+  admin: SupabaseClient,
   enabled: boolean,
   updatedBy: string,
 ) {
@@ -224,7 +236,7 @@ async function setPaymentMaster(
 }
 
 async function listUsers(
-  admin: ReturnType<typeof createClient>,
+  admin: SupabaseClient,
   page: number,
   perPage: number,
 ) {
@@ -245,7 +257,7 @@ async function listUsers(
       admin
         .from('user_billing')
         .select(
-          'user_id,is_paid,paid_at,deactivate_purged_at,unpaid_purged_at,unpaid_grace_expires_at',
+          'user_id,is_paid,paid_at,refunded_at,deactivate_purged_at,unpaid_purged_at,unpaid_grace_expires_at',
         )
         .in('user_id', ids),
       admin
@@ -276,6 +288,7 @@ async function listUsers(
           last_sign_in_at: u.last_sign_in_at || null,
           is_paid: billing?.is_paid === true,
           paid_at: billing?.paid_at ?? null,
+          refunded_at: billing?.refunded_at ?? null,
           payment_choice: meta?.payment_choice ?? null,
           payment_choice_at: meta?.payment_choice_at ?? null,
           deactivate_purged_at: billing?.deactivate_purged_at ?? null,
@@ -288,9 +301,10 @@ async function listUsers(
 }
 
 async function purgeUserBusinessData(
-  admin: ReturnType<typeof createClient>,
+  admin: SupabaseClient,
   userId: string,
   confirmEmail: string,
+  actor: string,
 ) {
   if (!/^[0-9a-f-]{36}$/i.test(userId)) {
     return { error: 'invalid_user_id', detail: null, data: null }
@@ -306,8 +320,8 @@ async function purgeUserBusinessData(
     return { error: 'email_mismatch', detail: null, data: null }
   }
 
-  const { data, error } = await admin.rpc('admin_manual_purge_user_data', {
-    p_user_id: userId,
+  const { data, error } = await admin.rpc('sfql_admin', {
+    actor,action:'cleanup',payload:{uid:userId,confirm_email:confirmEmail,confirm_phrase:'DELETE'},
   })
   if (error) return { error: 'purge_failed', detail: error, data: null }
 

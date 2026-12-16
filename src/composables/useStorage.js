@@ -36,7 +36,7 @@ import {
 import { decryptFailedMessage } from '../utils/decryptToast.js'
 import { canWriteWithKey, verifyCloudKey } from '../utils/cloudKeyGate.js'
 
-async function assertStoragePaymentAllowed({ forWrite = false, force } = {}) {
+async function assertStoragePaymentAllowed({ forWrite = false, backup = false, force } = {}) {
   try {
     // 读：默认复用短 TTL 门闩缓存，避免 loadEnvironments + loadGroups 各 force 一次。
     // 写：默认 force，避免提醒阶段 OFF 缓存过期前误写。
@@ -46,6 +46,7 @@ async function assertStoragePaymentAllowed({ forWrite = false, force } = {}) {
       force: shouldForce,
       skipSideEffects: true
     })
+    if (backup && !forWrite && snapshot.policy?.state === 'frozen') return { ok: true, snapshot }
     const gate = allowStorageAccess(snapshot, { forWrite })
     if (!gate.ok) {
       return { ok: false, error: t('toolsHub.needPayment'), snapshot }
@@ -150,7 +151,7 @@ export function useStorage() {
     const userId = getUserId()
     decryptDiag('load_envs_start', { userIdSuffix: idSuffix(userId) })
 
-    const pay = await assertStoragePaymentAllowed()
+    const pay = await assertStoragePaymentAllowed({ backup: opts.backup })
     decryptDiag('load_envs_payment_gate', {
       userIdSuffix: idSuffix(userId),
       ok: pay.ok,
@@ -458,7 +459,7 @@ export function useStorage() {
     const wrap = (data, source, error = null) =>
       detailed ? { data, source, error, count: data.length } : data
 
-    const pay = await assertStoragePaymentAllowed()
+    const pay = await assertStoragePaymentAllowed({ backup: opts.backup })
     if (!pay.ok) {
       return wrap([], 'empty', pay.error)
     }

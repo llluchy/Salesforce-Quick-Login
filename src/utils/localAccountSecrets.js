@@ -42,7 +42,8 @@ export const SESSION_ACCOUNT_SECRET_KEYS = [
   'sf_environments',
   'pendingLoginEnv',
   // 收费门快照按用户隔离；登出必须清，避免 paid 泄漏给下一账号
-  'sfql_payment_gate_cache'
+  'sfql_payment_gate_cache',
+  'sfql_payment_gate_cache_v2'
 ]
 
 /**
@@ -64,6 +65,7 @@ export const LOCAL_KEYS_KEPT_ON_LOGOUT = [
   // 小工具当日票 / 设备警告：不随 clearLocalAccountSecrets 清掉；
   // 主动退出由 signOut → revokeToolsDayTicket 吊销；设备不符路径要保留。
   '__sf_tools_day_ticket',
+  '__sf_tools_day_ticket_v2',
   '__sf_tools_device_warn'
 ]
 

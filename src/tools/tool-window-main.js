@@ -66,7 +66,7 @@ async function bootstrap() {
           snapshot.cacheUserId && snapshot.cacheUserId !== '__anon__'
             ? snapshot.cacheUserId
             : null
-        if (uid) await issueToolsDayTicket({ userId: uid, reason: 'tool_window_gate' })
+        if (uid) await issueToolsDayTicket({ snapshot, userId: uid })
       }
     }
     if (await readToolsDeviceWarn()) {

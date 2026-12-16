@@ -78,6 +78,7 @@ function sampleLocal() {
     sfql_apex_active_env: 'org.my.salesforce.com',
     sfql_apex_tracked_users: { 'org.my.salesforce.com': ['005xx'] },
     __sf_tools_day_ticket: { date: '2026-11-11', userId: 'user-1', issuedAt: 1 },
+    __sf_tools_day_ticket_v2: { date: '2026-11-11', userId: 'user-1', issuedAt: 1, expires: 5000 },
     __sf_tools_device_warn: { date: '2026-11-11', at: 1 }
   }
 }
@@ -85,6 +86,7 @@ function sampleLocal() {
 function sampleSession() {
   return {
     sf_userKeyJwk: { k: 'session-master' },
+    sfql_payment_gate_cache_v2: { cacheUserId: 'user-1', policy: { paid: true } },
     [SESSION_KEY_UNLOCK_DAY]: '2026-11-11',
     sf_isLoggedIn: true,
     sf_environments: [{ id: 'env-1', password: 'sf-password', totpSecret: 'JBSWY3DPEHPK3PXP' }],

@@ -25,6 +25,7 @@ async function clearLocalEnvCacheOnly() {
   }
 }
 
+const policy = ref(null)
 const switchEnabled = ref(false)
 const isPaid = ref(false)
 const paymentChoice = ref(null)
@@ -39,6 +40,7 @@ let _inflight = null
 let _refreshGeneration = 0
 
 function applySnapshot(snapshot) {
+  policy.value = snapshot.policy || null
   switchEnabled.value = snapshot.switchEnabled === true
   isPaid.value = snapshot.isPaid === true
   paymentChoice.value = snapshot.paymentChoice ?? null
@@ -56,7 +58,7 @@ export function usePaymentGate() {
     resolvePaymentAccess({
       switchEnabled: switchEnabled.value,
       isAuthed: isAuthed.value === true,
-      isPaid: isPaid.value === true,
+      isPaid: isPaid.value === true && !policy.value?.needsAgreement,
       fetchFailed: fetchFailed.value
     })
   )
@@ -182,6 +184,7 @@ export function usePaymentGate() {
 
   // 导出给测试 / sibling 合并时复用
   return {
+    policy: computed(() => policy.value?.uid === currentUser.value?.id ? policy.value : null),
     switchEnabled: readonly(switchEnabled),
     isPaid: readonly(isPaid),
     paymentChoice: readonly(paymentChoice),
