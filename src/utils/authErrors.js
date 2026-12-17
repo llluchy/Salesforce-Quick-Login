@@ -3,7 +3,7 @@
  * @param {unknown} error
  * @param {(key: string) => string} translate vue-i18n / 项目 t
  */
-export function localizeAuthErrorMessage(error, translate) {
+export function localizeAuthErrorMessage(error, translate, fallback = 'auth.loginFailedGeneric') {
   const t = typeof translate === 'function' ? translate : (k) => k
   const raw = String(error?.message || error || '').trim()
   const code = String(error?.code || '').toLowerCase()
@@ -39,10 +39,34 @@ export function localizeAuthErrorMessage(error, translate) {
     return t('auth.rateLimited')
   }
 
+  if (code === 'email_address_invalid' || /invalid email|email address .*invalid/.test(lower)) {
+    return t('auth.emailInvalid')
+  }
+  if (code === 'email_address_not_authorized' || /error sending (confirmation|recovery) (email|mail)|smtp error/.test(lower)) {
+    return t('auth.mailFailed')
+  }
+  if (error?.name === 'AuthRetryableFetchError' || /failed to fetch|network request failed/.test(lower)) {
+    return t('auth.requestUnknown')
+  }
+
   // 我们自己 throw 的 Error（已 i18n、通常无 Auth code）原样返回
   if (!error?.code && raw) {
     return raw
   }
 
-  return t('auth.loginFailedGeneric')
+  return t(fallback)
+}
+
+// Keep sign-in compatible with existing accounts. New mail requests must use a
+// dot-atom local part and DNS host labels. Syntax cannot prove that a mailbox exists.
+export function isMailAddressValid(value) {
+  if (typeof value !== 'string' || value.length > 254) return false
+  const parts = value.split('@')
+  if (parts.length !== 2) return false
+  const [local, domain] = parts
+  if (!local || local.length > 64 || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false
+  if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/i.test(local)) return false
+  const labels = domain.split('.')
+  return labels.length > 1 && !/^\d+$/.test(labels.at(-1)) &&
+    labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
 }

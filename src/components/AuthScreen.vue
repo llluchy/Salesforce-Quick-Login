@@ -37,7 +37,7 @@
     </div>
 
     <!-- 表单 -->
-    <form class="auth-form" @submit.prevent="handleSubmit" @keydown="handleFormKeydown">
+    <form novalidate class="auth-form" @submit.prevent="handleSubmit" @keydown="handleFormKeydown">
       <!-- 邮箱（仅在无 session 时显示） -->
       <div class="form-field" v-if="!hasSession">
         <label>{{ t('auth.email') }}</label>
@@ -135,15 +135,13 @@
       </div>
 
       <!-- 错误提示 -->
-      <div class="auth-error" v-if="errorMessage">
+      <div class="auth-error" role="alert" v-if="errorMessage">
         <svg viewBox="0 0 20 20" width="14" height="14" fill="currentColor"><path d="M10 1a9 9 0 100 18 9 9 0 000-18zm-1 13a1 1 0 112 0 1 1 0 01-2 0zm1-3a1 1 0 01-1-1V7a1 1 0 112 0v3a1 1 0 01-1 1z"/></svg>
         <span>{{ errorMessage }}</span>
       </div>
 
-      <!-- 成功提示（注册后等待邮件确认） -->
-      <div class="auth-success" v-if="successMessage">
-        <svg viewBox="0 0 20 20" width="14" height="14" fill="currentColor"><path d="M10 1a9 9 0 100 18 9 9 0 000-18zm-1 13l-4-4 1.5-1.5L9 11l4.5-4.5L15 8l-6 6z"/></svg>
-        <span>{{ successMessage }}</span>
+      <div class="auth-pending" role="status" v-else-if="pendingMail && !hasSession">
+        {{ t(pendingMail.key, { email: pendingMail.email }) }}
       </div>
 
       <!-- 提交按钮 -->
@@ -158,6 +156,13 @@
       </div>
       <div class="auth-footer" v-else-if="isLoginMode">
         <a href="#" @click.prevent="showRecoveryDialog = true">{{ t('auth.forgotPassword') }}</a>
+      </div>
+      <div v-else class="auth-footer signup-help">
+        <span>{{ t('auth.signupHelp') }}</span>
+        <a :href="contactHref(contacts[0])">{{ t('auth.contactUs') }}</a>
+        <div class="signup-addresses">
+          <a v-for="address in contacts" :key="address" :href="contactHref(address)">{{ address }}</a>
+        </div>
       </div>
     </form>
 
@@ -177,11 +182,11 @@
 
     <!-- 忘记密码弹窗（发送恢复邮件） -->
     <Transition name="modal">
-      <div class="recovery-overlay" v-if="showRecoveryDialog" @click.self="showRecoveryDialog = false">
+      <div class="recovery-overlay" v-if="showRecoveryDialog" @click.self="!recoverySending && (showRecoveryDialog = false)">
         <div class="recovery-modal">
           <div class="recovery-header">
             <h3>{{ t('auth.recoveryTitle') }}</h3>
-            <button class="recovery-close" @click="showRecoveryDialog = false">×</button>
+            <button class="recovery-close" :disabled="recoverySending" @click="showRecoveryDialog = false">×</button>
           </div>
           <div class="recovery-body">
             <div class="recovery-info">
@@ -189,8 +194,9 @@
             </div>
             <div class="form-field">
               <label>{{ t('auth.recoveryEmail') }}</label>
-              <input v-model.trim="recoveryEmail" type="email" placeholder="you@example.com" @keydown.enter="handleSendRecoveryEmail" />
+              <input v-model.trim="recoveryEmail" :disabled="recoverySending" type="email" placeholder="you@example.com" @keydown.enter="handleSendRecoveryEmail" />
             </div>
+            <div v-if="recoveryError" role="alert" class="auth-error">{{ recoveryError }}</div>
             <button class="btn-submit" @click="handleSendRecoveryEmail" :disabled="recoverySending">
               {{ recoverySending ? t('auth.sending') : t('auth.sendRecovery') }}
             </button>
@@ -226,6 +232,8 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { PAYMENT_CONTACT_EMAILS as contacts, mailtoHref } from '../utils/paymentContact.js'
+import { isMailAddressValid } from '../utils/authErrors.js'
 import { useAuth } from '../composables/useAuth'
 import LocaleSwitcher from './LocaleSwitcher.vue'
 import SettingsGear from './SettingsGear.vue'
@@ -271,12 +279,25 @@ const showPassword = ref(false)
 const showConfirmPassword = ref(false)
 const agreementChecked = ref(false)
 const errorMessage = ref('')
-const successMessage = ref('')
+const pendingMail = ref(null)
+
+function contactHref(address) {
+  const subject = encodeURIComponent(t('auth.signupSubject'))
+  const body = t('auth.signupBody', { email: isMailAddressValid(email.value) ? email.value : '' })
+  return mailtoHref(address) + '?subject=' + subject + '&body=' + encodeURIComponent(body.replace(/\n/g, '\r\n'))
+}
+
+const recoveryError = ref('')
+watch(email, () => {
+  pendingMail.value = null
+  errorMessage.value = ''
+})
 
 // 忘记密码（发送恢复邮件）
 const showRecoveryDialog = ref(false)
 const recoveryEmail = ref('')
 const recoverySending = ref(false)
+watch(recoveryEmail, () => { recoveryError.value = '' })
 
 // 注册页协议全文
 const showAgreementDialog = ref(false)
@@ -285,7 +306,7 @@ const agreementTitleId = 'sfql-auth-agreement-title'
 const switchMode = (m) => {
   mode.value = m
   errorMessage.value = ''
-  successMessage.value = ''
+  pendingMail.value = null
   confirmPassword.value = ''
   showPassword.value = false
   showConfirmPassword.value = false
@@ -303,7 +324,10 @@ const validate = () => {
     errorMessage.value = t('auth.emailRequired')
     return false
   }
-  if (!hasSession.value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value)) {
+  const validEmail = isLoginMode.value
+    ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value)
+    : isMailAddressValid(email.value)
+  if (!hasSession.value && !validEmail) {
     errorMessage.value = t('auth.emailInvalid')
     return false
   }
@@ -323,8 +347,9 @@ const validate = () => {
 }
 
 const handleSubmit = async () => {
+  if (isLoading.value) return
   errorMessage.value = ''
-  successMessage.value = ''
+  pendingMail.value = null
   if (!validate()) return
 
   try {
@@ -343,7 +368,7 @@ const handleSubmit = async () => {
         agreementAcceptedAt: new Date().toISOString()
       })
       if (result.needsEmailConfirm) {
-        successMessage.value = t('auth.emailConfirmSent', { email: email.value })
+        pendingMail.value = { key: 'auth.emailConfirmPending', email: email.value }
       } else {
         emit('authed')
       }
@@ -357,7 +382,7 @@ const handleSubmit = async () => {
 const handleFormKeydown = (e) => {
   if (e.key === 'Tab') {
     const form = e.currentTarget
-    const focusable = form.querySelectorAll('input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])')
+    const focusable = form.querySelectorAll('a[href], input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])')
     if (focusable.length === 0) return
     const first = focusable[0]
     const last = focusable[focusable.length - 1]
@@ -380,26 +405,28 @@ const handleSignOut = async () => {
     await signOut()
     password.value = ''
     errorMessage.value = ''
-    successMessage.value = ''
+    pendingMail.value = null
   } catch (e) {
     errorMessage.value = e.message || t('auth.signOutFailed')
   }
 }
 
 const handleSendRecoveryEmail = async () => {
+  if (recoverySending.value) return
+  recoveryError.value = ''
   errorMessage.value = ''
-  successMessage.value = ''
-  if (!recoveryEmail.value || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recoveryEmail.value)) {
-    errorMessage.value = t('auth.validEmailRequired')
+  pendingMail.value = null
+  if (!isMailAddressValid(recoveryEmail.value)) {
+    recoveryError.value = t('auth.validEmailRequired')
     return
   }
   recoverySending.value = true
   try {
     await sendRecoveryEmail(recoveryEmail.value)
-    successMessage.value = t('auth.recoverySent', { email: recoveryEmail.value })
+    pendingMail.value = { key: 'auth.recoveryPending', email: recoveryEmail.value }
     showRecoveryDialog.value = false
   } catch (e) {
-    errorMessage.value = e.message || t('auth.sendFailed')
+    recoveryError.value = e.message || t('auth.sendFailed')
   } finally {
     recoverySending.value = false
   }
@@ -603,23 +630,16 @@ onMounted(() => {
   margin-top: 1px;
 }
 
-.auth-success {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 8px 10px;
-  background: #e8f5e9;
-  border: 1px solid #81c784;
-  color: #2e7d32;
-  border-radius: 5px;
-  font-size: 12px;
+.auth-pending {
+  padding: 10px 12px;
+  background: #edf5ff;
+  border: 1px solid #a7c9ef;
+  color: #194a80;
+  border-radius: 6px;
+  font-size: 13px;
   margin-bottom: 12px;
-  line-height: 1.5;
-}
-
-.auth-success svg {
-  flex-shrink: 0;
-  margin-top: 1px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
 }
 
 .btn-submit {
@@ -676,6 +696,26 @@ onMounted(() => {
 
 .auth-footer a:hover {
   text-decoration: underline;
+}
+
+.signup-help {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.signup-help > a {
+  margin-inline-start: 4px;
+  font-size: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.signup-addresses {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 12px;
+  user-select: text;
 }
 
 .auth-agreement {

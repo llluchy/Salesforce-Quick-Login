@@ -768,7 +768,7 @@ async function signUp({ email, password, agreementAcceptedAt }) {
     const payloadB64 = btoa(payload).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')
     const welcomeUrl = `${WELCOME_PAGE_URL}?d=${payloadB64}`
 
-    log('注册', { email })
+    log('提交注册请求')
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
@@ -838,11 +838,12 @@ async function signUp({ email, password, agreementAcceptedAt }) {
       return { needsEmailConfirm: false }
     }
 
-    log('注册成功，等待邮件确认（恢复密钥将在确认邮件链接中展示）')
+    if (!data.user) throw new Error(t('auth.requestUnknown'))
+    log('注册请求已受理，等待邮箱验证')
     return { needsEmailConfirm: true }
   } catch (e) {
     logError('注册失败', e)
-    const message = localizeAuthErrorMessage(e, t)
+    const message = localizeAuthErrorMessage(e, t, 'auth.signupFailed')
     authError.value = message
     throw new Error(message)
   } finally {
@@ -1651,12 +1652,10 @@ async function sendRecoveryEmail(email) {
       redirectTo: RECOVERY_PAGE_URL
     })
     if (error) throw error
-    log('恢复邮件已发送', { email, redirectTo: RECOVERY_PAGE_URL })
+    log('恢复邮件请求已受理')
     return { success: true }
   } catch (e) {
-    logError('发送恢复邮件失败', e)
-    authError.value = e.message || String(e)
-    throw e
+    throw new Error(localizeAuthErrorMessage(e, t, 'auth.mailFailed'))
   }
 }
 

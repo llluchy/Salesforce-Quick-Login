@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { localizeAuthErrorMessage } from './authErrors.js'
+import { localizeAuthErrorMessage, isMailAddressValid } from './authErrors.js'
 
 const catalog = {
   'auth.invalidCredentials': '邮箱或密码不正确',
@@ -53,5 +53,25 @@ describe('localizeAuthErrorMessage', () => {
       localizeAuthErrorMessage({ code: 'unexpected_failure', message: 'Boom' }, t),
       '登录失败'
     )
+  })
+})
+
+describe('registration mail', () => {
+  it('validates address syntax without claiming the recipient exists', () => {
+    for (const value of ['a+b@example.org', 'a.b@sub.example.co.jp', '123@qq.com']) {
+      assert.equal(isMailAddressValid(value), true)
+    }
+    for (const value of ['a..b@example.com', 'bad@-mail.com', 'bad@x..com', 'bad@x', '.a@x.com',
+      'a.@x.com', 'a b@x.com', 'a@b@x.com', 'a@x.123', 'a@x-.com', 'a'.repeat(65)+'@qq.com']) {
+      assert.equal(isMailAddressValid(value), false, value)
+    }
+  })
+
+  it('distinguishes SMTP errors, network failures and validation', () => {
+    assert.equal(localizeAuthErrorMessage({code:'email_address_invalid'},t),'auth.emailInvalid')
+    assert.equal(localizeAuthErrorMessage({code:'unexpected_failure',message:'Error sending confirmation email'},t),'auth.mailFailed')
+    assert.equal(localizeAuthErrorMessage({code:'email_address_not_authorized'},t),'auth.mailFailed')
+    assert.equal(localizeAuthErrorMessage({name:'AuthRetryableFetchError'},t),'auth.requestUnknown')
+    assert.equal(localizeAuthErrorMessage({code:'unexpected_failure'},t,'auth.signupFailed'),'auth.signupFailed')
   })
 })
