@@ -50,36 +50,6 @@
       "run_at": "document_start",
       "all_frames": true,
       "world": "ISOLATED"
-    },
-    {
-      "matches": [
-        "https://*.salesforce.com/*",
-        "https://*.force.com/*",
-        "https://*.my.salesforce.com/*",
-        "https://*.my.site.com/*",
-        "https://*.cloudforce.com/*",
-        "https://*.salesforce-setup.com/*",
-        "https://*.visualforce.com/*"
-      ],
-      "js": ["src/content/manageUsersEnhance.js"],
-      "run_at": "document_idle",
-      "all_frames": true,
-      "world": "ISOLATED"
-    },
-    {
-      "matches": [
-        "https://*.salesforce.com/*",
-        "https://*.force.com/*",
-        "https://*.my.salesforce.com/*",
-        "https://*.my.site.com/*",
-        "https://*.cloudforce.com/*",
-        "https://*.salesforce-setup.com/*",
-        "https://*.visualforce.com/*"
-      ],
-      "js": ["src/content/changeSetEnhance.js"],
-      "run_at": "document_idle",
-      "all_frames": true,
-      "world": "ISOLATED"
     }
   ],
   "web_accessible_resources": [
