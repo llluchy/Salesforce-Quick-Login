@@ -9,6 +9,7 @@
     "alarms",
     "sidePanel",
     "tabs",
+    "tabGroups",
     "activeTab",
     "clipboardWrite",
     "scripting",

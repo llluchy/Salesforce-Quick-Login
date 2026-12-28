@@ -35,6 +35,7 @@
           </div>
           <div class="settings-body">
             <ToolFloatToggle variant="modal" />
+            <LoginGroupToggle />
           </div>
         </div>
       </div>
@@ -45,6 +46,7 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import LoginGroupToggle from './LoginGroupToggle.vue'
 import ToolFloatToggle from './ToolFloatToggle.vue'
 
 defineProps({

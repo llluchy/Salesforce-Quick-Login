@@ -120,6 +120,11 @@
     "open": "Open settings",
     "title": "Settings"
   },
+  "loginGroup": {
+    "title": "Group tabs on login",
+    "hint": "Use the environment alias to find or create a tab group in this window.",
+    "error": "Could not load or save the tab group setting. Please try again."
+  },
   "toolFloat": {
     "title": "Page float bar",
     "hint": "Show the tool rail on the right edge of Salesforce pages",

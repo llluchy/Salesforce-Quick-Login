@@ -21,6 +21,7 @@ import {
   createPaymentGateMessageHandler,
   resolveToolFloatVisibleWithPaymentGate
 } from './src/utils/paymentGateController.js'
+import { groupLoginTab } from './src/utils/loginTabGroup.js'
 import { replyAsync } from './src/utils/extensionMessaging.js'
 
 const handlePaymentGateMessage = createPaymentGateMessageHandler()
@@ -613,6 +614,7 @@ async function handleLoginAction(request, sendResponse) {
     }
 
     const tab = await chrome.tabs.create({ url: loginUrl });
+    void groupLoginTab(tab, env.alias);
     const tabId = tab.id;
 
     await waitForTabLoaded(tabId);
@@ -689,6 +691,7 @@ async function handleFormPostLogin(request, sendResponse) {
     const { loginUrl, username, password, totpCode } = request;
 
     const tab = await chrome.tabs.create({ url: loginUrl });
+    void groupLoginTab(tab, request.alias);
     const tabId = tab.id;
 
     await waitForTabLoaded(tabId);

@@ -1,3 +1,4 @@
+import { groupLoginTab } from '../utils/loginTabGroup.js'
 import { TYPE_URLS } from '../utils/constants'
 import { t } from '../i18n'
 
@@ -118,7 +119,8 @@ export function useLogin() {
         const result = parseSOAPResponse(soapResponse.xmlText)
         if (result) {
           const frontdoorUrl = buildFrontdoorUrl(result.serverUrl, result.sessionId)
-          await chrome.tabs.create({ url: frontdoorUrl })
+          const tab = await chrome.tabs.create({ url: frontdoorUrl })
+          void groupLoginTab(tab, env.alias)
           return {
             success: true,
             method: 'soap',
@@ -141,6 +143,7 @@ export function useLogin() {
 
     chrome.runtime.sendMessage({
       action: 'formPostLogin',
+      alias: env.alias,
       loginUrl,
       username: env.username,
       password: env.password,
