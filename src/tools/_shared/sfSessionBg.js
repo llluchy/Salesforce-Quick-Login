@@ -8,6 +8,8 @@
  * 使用 partitionKey: {} 可同时拿到分区与未分区存储中的 Cookie。
  * 且应优先用 domain 查询，避免 url + partitionKey 在部分 Chrome 版本被错误过滤。
  */
+import { normalizeSfHostname } from './sfHostname.js'
+export { normalizeSfHostname }
 
 /** 与 Soql Creator background 一致，并补充常见实例域 */
 const ORDERED_DOMAINS = [
@@ -53,15 +55,6 @@ function isSalesforceCookieDomain(domain) {
   )
 }
 
-/** API 用主机名（与 Soql SalesforceConnection.getMyDomain 一致） */
-export function normalizeSfHostname(host) {
-  if (!host) return host
-  return String(host)
-    .replace(/^\./, '')
-    .replace(/\.lightning\.force\./, '.my.salesforce.')
-    .replace(/\.mcas\.ms$/, '')
-}
-
 export function guessEnvLabel(hostname) {
   const h = (hostname || '').toLowerCase()
   if (h.includes('sandbox') || h.includes('.cs') || h.includes('--')) return 'Sandbox'
@@ -104,6 +97,9 @@ async function getAllSidCookies(details) {
 }
 
 function hostPreferenceScore(hostname) {
+  const raw = String(hostname).toLowerCase()
+  if (raw.endsWith('.my.salesforce-setup.com')) return 50
+  if (raw.endsWith('.lightning.force.com')) return 90
   const h = normalizeSfHostname(hostname)
   if (h.includes('.my.salesforce.')) return 100
   if (h.endsWith('salesforce.com') && !h.includes('help.')) return 80
@@ -186,14 +182,14 @@ export async function getSfHost(url, cookieStoreId) {
 export async function getSession(sfHost, cookieStoreId) {
   if (!sfHost) return null
 
+  // Setup sid 可能只适用于设置页面。优先读取同一环境的 API 和 Lightning 会话。
+  const apiHost = normalizeSfHostname(sfHost)
+  const isMyDomain = apiHost.endsWith('.my.salesforce.com')
   const candidates = [
-    sfHost,
-    String(sfHost).replace(/^\./, ''),
-    normalizeSfHostname(sfHost),
-    // 若传入已是 my.salesforce，也试 lightning（Cookie 可能只挂在 lightning）
-    String(sfHost)
-      .replace(/^\./, '')
-      .replace(/\.my\.salesforce\./, '.lightning.force.')
+    apiHost,
+    apiHost.replace(/\.my\.salesforce\./, '.lightning.force.'),
+    apiHost.replace(/\.my\.salesforce\.com$/, '.my.salesforce-setup.com'),
+    sfHost
   ]
   const unique = [...new Set(candidates.filter(Boolean))]
 
@@ -205,9 +201,10 @@ export async function getSession(sfHost, cookieStoreId) {
         domain: urlHost,
         storeId: cookieStoreId
       })
-      const matched =
-        byDomain.find((c) => isSessionSid(c.value, c.domain)) ||
-        byDomain.find((c) => c?.value)
+      // cookies.getAll({domain}) 也会返回子域，不能误用其他子域的会话。
+      const matchesHost = (c) => !isMyDomain || normalizeSfHostname(c.domain) === apiHost
+      const matched = byDomain.find((c) => matchesHost(c) && isSessionSid(c.value, c.domain)) ||
+        (!isMyDomain && byDomain.find((c) => c?.value))
       if (matched?.value) {
         return {
           key: matched.value,
@@ -232,7 +229,7 @@ export async function getSession(sfHost, cookieStoreId) {
           })
         )
       }
-      if (cookie?.value) {
+      if (cookie?.value && matchesHost(cookie) && (!isMyDomain || isSessionSid(cookie.value, cookie.domain))) {
         return {
           key: cookie.value,
           hostname: normalizeSfHostname(cookie.domain || urlHost)

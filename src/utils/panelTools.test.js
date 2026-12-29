@@ -78,6 +78,7 @@ describe('panel tool open plan', () => {
       tab('http://acme.lightning.force.com/lightning'),
       tab('https://salesforce.com/'),
       tab('https://notsalesforce.com/'),
+      tab('https://not-salesforce-setup.com/'),
       { url: 'https://acme.lightning.force.com/lightning/o/Account/home' }
     ]
     for (const candidate of blocked) {
@@ -93,6 +94,8 @@ describe('panel tool open plan', () => {
     const pages = [
       'https://acme.lightning.force.com/lightning/o/Account/home',
       'https://acme.my.salesforce.com/setup/home',
+      'https://acme.my.salesforce-setup.com/lightning/setup/SetupOneHome/home',
+      'https://acme--qa.sandbox.my.salesforce-setup.com/lightning/setup/SetupOneHome/home',
       'https://acme.my.site.com/s/',
       'https://acme.cloudforce.com/home'
     ]

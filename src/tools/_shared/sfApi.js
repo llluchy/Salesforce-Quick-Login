@@ -2,6 +2,8 @@
  * 窗口内 Salesforce REST 客户端（Cookie 会话路径）
  * session 由 Service Worker 提供，此处只负责 Bearer 调用
  */
+import { normalizeSfHostname } from './sfHostname.js'
+export { normalizeSfHostname }
 
 export const SF_API_VERSION = '64.0'
 const CLIENT_ID = 'Salesforce Quick Login SOQL'
@@ -67,14 +69,6 @@ export function buildSingleRecordDeletePath(apiVersion, objectApiName, recordId)
   return path
 }
 
-export function normalizeSfHostname(host) {
-  if (!host) return host
-  return String(host)
-    .replace(/^\./, '')
-    .replace(/\.lightning\.force\./, '.my.salesforce.')
-    .replace(/\.mcas\.ms$/, '')
-}
-
 export class SfRestClient {
   constructor({ hostname, sessionId, apiVersion = SF_API_VERSION } = {}) {
     this.hostname = normalizeSfHostname(hostname)
@@ -98,6 +92,7 @@ export class SfRestClient {
       if (parsed.protocol !== 'https:' || normalizeSfHostname(parsed.hostname) !== host) {
         throw new Error('拒绝向其他主机发送会话')
       }
+      parsed.hostname = host
       url = parsed.toString()
     } else {
       url = new URL(path, `https://${host}`).toString()

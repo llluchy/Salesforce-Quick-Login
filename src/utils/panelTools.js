@@ -3,7 +3,7 @@
 import { isSalesforceUrl } from '../tools/_shared/sfSessionBg.js'
 
 /** 与 manifest content_scripts 的主机一致：只有这些页面能打开对象搜索。 */
-const OBJECT_SEARCH_SUFFIXES = ['salesforce.com', 'force.com', 'cloudforce.com', 'my.site.com']
+const OBJECT_SEARCH_SUFFIXES = ['salesforce.com', 'salesforce-setup.com', 'force.com', 'cloudforce.com', 'my.site.com']
 
 export const PANEL_WINDOW_TOOLS = ['apex-log', 'soql']
 
